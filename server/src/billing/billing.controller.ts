@@ -6,6 +6,7 @@ import { NoOrgRequired } from '../auth/decorators/no-org-required.decorator';
 import { BillingService } from './billing.service';
 import { RazorpayService } from './razorpay.service';
 import { StartOnboardingCheckoutDto } from './dto/start-onboarding-checkout.dto';
+import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 
 // JWT is enforced globally by JwtAuthGuard (see app.module.ts).
 // @NoOrgRequired: onboarding checkout runs before the user has an org.
@@ -20,7 +21,7 @@ export class BillingController {
     /** Client fetches this once before mounting Razorpay Checkout.js. */
     @Get('config')
     getConfig() {
-        return { razorpayKeyId: this.razorpay.getKeyId() };
+        return { razorpayKeyId: this.razorpay.getKeyId(), required: this.billing.isSubscriptionRequired() };
     }
 
     /** The plans and their prices, in rupees and dollars. */
@@ -47,5 +48,11 @@ export class BillingController {
     @Get('pending-status')
     getPendingStatus(@CurrentUser() user: JwtPayload) {
         return this.billing.getPendingStatus(user.sub);
+    }
+
+    /** Called by the Plan step right after Checkout.js reports a payment. */
+    @Post('onboarding-checkout/verify')
+    verifyOnboardingCheckout(@CurrentUser() user: JwtPayload, @Body() dto: VerifyOnboardingCheckoutDto) {
+        return this.billing.verifyOnboardingCheckout(user.sub, dto);
     }
 }

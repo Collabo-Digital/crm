@@ -25,6 +25,7 @@ interface RazorpaySubscription {
     /** card, emandate or upi. Add-ons can only be added to card subscriptions. */
     payment_method?: string | null;
     customer_email?: string | null;
+    customer_id?: string | null;
     customer_contact?: string | null;
 }
 
@@ -238,6 +239,23 @@ export class RazorpayService implements OnModuleInit {
 
         if (sigBuf.length !== expBuf.length) return false;
         return timingSafeEqual(sigBuf, expBuf);
+    }
+
+
+    /** Constant-time check of the result Checkout.js returns for a subscription payment. */
+    verifyCheckoutSignature(paymentId: string, subscriptionId: string, signature: string): boolean {
+        const keySecret = this.config.get<string>('RAZORPAY_KEY_SECRET');
+        if (!keySecret) return false;
+
+        const expectedSignature = Buffer.from(
+            createHmac('sha256', keySecret).update(`${paymentId}|${subscriptionId}`).digest('hex'),
+            'utf8',
+        );
+        const receivedSignature = Buffer.from(signature, 'utf8');
+        return (
+            receivedSignature.length === expectedSignature.length &&
+            timingSafeEqual(receivedSignature, expectedSignature)
+        );
     }
 
     /** Returns the public key id, for the client to mount Checkout.js. */

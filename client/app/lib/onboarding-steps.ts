@@ -7,9 +7,9 @@ import type { OnboardingAudience, OnboardingServerStep } from "~/types/api";
  * record anything against. Every other id is one the server tracks (see
  * server/src/organization/onboarding-data.ts).
  *
- * Choose plan becomes the first entry here once billing is switched on.
+ * Plan is put first while billing is required (see onboardingSteps).
  */
-export type OnboardingStepId = "welcome" | OnboardingServerStep;
+export type OnboardingStepId = "choose-plan" | "welcome" | OnboardingServerStep;
 
 export interface OnboardingStep {
   id: OnboardingStepId;
@@ -31,9 +31,19 @@ const STEPS: readonly OnboardingStep[] = [
   { id: "review", title: "Review", subtitle: "Check and finish", optional: false, teamOnly: false },
 ];
 
-/** The steps this workspace goes through: four for "Just me", six for a team. */
-export function onboardingSteps(audience: OnboardingAudience): OnboardingStep[] {
-  return STEPS.filter((step) => audience === "team" || !step.teamOnly);
+/** First, and only while billing is required. Like Welcome, it exists only on the client. */
+const PLAN_STEP: OnboardingStep = {
+  id: "choose-plan",
+  title: "Plan",
+  subtitle: "Pick a plan and subscribe",
+  optional: false,
+  teamOnly: false,
+};
+
+/** The steps this workspace goes through: four for "Just me", six for a team, plus Plan when billing is required. */
+export function onboardingSteps(audience: OnboardingAudience, billingRequired = false): OnboardingStep[] {
+  const workspaceSteps = STEPS.filter((step) => audience === "team" || !step.teamOnly);
+  return billingRequired ? [PLAN_STEP, ...workspaceSteps] : workspaceSteps;
 }
 
 export function onboardingStepPath(id: OnboardingStepId): string {
@@ -43,7 +53,7 @@ export function onboardingStepPath(id: OnboardingStepId): string {
 /** The step a wizard URL shows, or null for the wizard's other pages (resume, done). */
 export function onboardingStepFromPath(pathname: string): OnboardingStepId | null {
   const page = pathname.replace(/\/+$/, "").split("/").pop();
-  return STEPS.find((step) => step.id === page)?.id ?? null;
+  return [PLAN_STEP, ...STEPS].find((step) => step.id === page)?.id ?? null;
 }
 
 /** The step after `id` for this workspace, or null after the last one. */

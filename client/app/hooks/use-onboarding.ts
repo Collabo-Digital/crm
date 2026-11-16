@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 
+import { useBillingConfig, usePendingSubscription } from "~/hooks/use-billing";
 import { channelKeys } from "~/hooks/use-channel-queries";
 import { gstKeys } from "~/hooks/use-gst-queries";
 import { orgKeys, useOrganization, useOrgInvites } from "~/hooks/use-org-queries";
@@ -89,14 +90,26 @@ export function useOnboardingWizard() {
     : null;
   const audience = onboarding?.audience ?? storedAudience ?? draft.audience;
 
-  const steps = onboardingSteps(audience);
+  // Billing: the Plan step comes first, and the subscription is held on the
+  // user until the Organization step creates the workspace it belongs to.
+  const hasWorkspace = organizations.length > 0;
+  const { data: billingConfig, isPending: isBillingConfigLoading } = useBillingConfig();
+  const billingRequired = billingConfig?.required === true;
+  const { data: pendingSubscription, isPending: isPendingSubscriptionLoading } = usePendingSubscription(
+    billingRequired && !hasWorkspace,
+  );
+  const isSubscribed = pendingSubscription?.status === "ACTIVE" || pendingSubscription?.status === "AUTHENTICATED";
+
+  const steps = onboardingSteps(audience, billingRequired);
   const { pathname } = useLocation();
   // -1 on the wizard's other pages (the resume redirect, the completion page).
   const stepIndex = steps.findIndex((step) => step.id === onboardingStepFromPath(pathname));
 
-  // Welcome has nothing to save: it is done once the owner has moved past it.
   const completedSteps = new Set<OnboardingStepId>(onboarding?.progress.completedSteps);
-  if (orgId || stepIndex > 0) completedSteps.add("welcome");
+  if (orgId || isSubscribed) completedSteps.add("choose-plan");
+  // Welcome has nothing to save: it is done once the owner has moved past it.
+  const welcomeIndex = steps.findIndex((step) => step.id === "welcome");
+  if (orgId || stepIndex > welcomeIndex) completedSteps.add("welcome");
 
   return {
     userId,
@@ -108,6 +121,11 @@ export function useOnboardingWizard() {
     stepIndex,
     completedSteps,
     onboarding,
+    billingRequired,
+    isSubscribed,
+    subscribedPlan: pendingSubscription?.plan ?? null,
+    // Waited for only before the workspace exists; later steps don't depend on it.
+    isBillingLoading: !hasWorkspace && (isBillingConfigLoading || (billingRequired && isPendingSubscriptionLoading)),
     isLoading: !!orgId && isPending,
     isError: !!orgId && isError,
   };
@@ -151,7 +169,7 @@ export function useWizardStep(step: OnboardingServerStep) {
         ...answers,
         completeStep: step,
         // Going back to edit a finished step must not move the resume point back with it.
-        ...(!isDone && next && next !== "welcome" && { currentStep: next }),
+        ...(!isDone && next && next !== "welcome" && next !== "choose-plan" && { currentStep: next }),
       });
     } catch (error) {
       handleMutationError(error, "Your progress couldn't be saved. Try again.");

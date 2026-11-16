@@ -48,6 +48,7 @@ export default () => ({
         // Where "Talk to us" on the Enterprise plan writes to.
         salesEmail: process.env.BILLING_SALES_EMAIL,
         usagePollSeconds: Number.parseInt(process.env.BILLING_USAGE_POLL_SECONDS || '3600', 10),
+        required: process.env.BILLING_REQUIRED === 'true'
     },
     // Merchants' own gateway accounts, for payment links sent in chat. Not
     // Collabo's subscription billing (RAZORPAY_KEY_* / BillingService).

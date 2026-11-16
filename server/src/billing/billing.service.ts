@@ -1,5 +1,6 @@
 import {
     BadRequestException,
+    ConflictException,
     ForbiddenException,
     Injectable,
     Logger,
@@ -18,6 +19,7 @@ import { BILLING_CURRENCIES, BillingCurrency, GST_PERCENT, PLANS, pricingPlan } 
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
 import { UsageBillingService } from './usage-billing.service';
+import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 
 /**
  * Razorpay event payload subset we care about. The actual Razorpay payload has
@@ -72,6 +74,12 @@ const ENDED_SUBSCRIPTION: SubscriptionStatus[] = [
     SubscriptionStatus.EXPIRED,
 ];
 
+/** Paid for: charged, or the mandate is authorised. */
+const PAID_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
+    SubscriptionStatus.ACTIVE,
+    SubscriptionStatus.AUTHENTICATED,
+];
+
 /**
  * Orchestrates the onboarding payment flow.
  *
@@ -114,6 +122,12 @@ export class BillingService {
             ),
             salesEmail: this.config.get<string>('billing.salesEmail') ?? null,
         };
+    }
+
+
+    /** Whether a workspace needs a paid subscription (BILLING_REQUIRED). */
+    isSubscriptionRequired(): boolean {
+        return this.config.get<boolean>('billing.required') === true;
     }
 
     /**
@@ -177,6 +191,35 @@ export class BillingService {
         const user = await this.prisma.user.findUniqueOrThrow({
             where: { id: userId },
         });
+
+
+        // One checkout at a time, so nobody ends up on two subscriptions.
+        const pendingSubscriptionId = user.pendingExternalSubscriptionId;
+        if (pendingSubscriptionId) {
+            // Read from Razorpay: a payment made a moment ago may not be recorded here yet.
+            let liveStatus: SubscriptionStatus;
+            try {
+                const pendingSubscription = await this.razorpay.fetchSubscription(pendingSubscriptionId);
+                liveStatus = this.mapRazorpayStatus(pendingSubscription.status);
+            } catch (err) {
+                this.rethrowRazorpay('subscription lookup', err);
+            }
+            if (PAID_SUBSCRIPTION_STATUSES.includes(liveStatus)) {
+                await this.prisma.user.update({ where: { id: userId }, data: { pendingSubscriptionStatus: liveStatus } });
+                throw new ConflictException('You have already subscribed. Continue setting up your workspace.');
+            }
+            if (liveStatus === SubscriptionStatus.CREATED) {
+                if (user.pendingBillingPlan === plan && user.pendingBillingCurrency === currency) {
+                    return { subscriptionId: pendingSubscriptionId, razorpayKeyId: this.razorpay.getKeyId(), currency };
+                }
+                // A different plan was picked: drop the unpaid one. It can never
+                // charge, so a failed cancel is logged and does not stop the user.
+                await this.razorpay.cancelSubscription(pendingSubscriptionId).catch((err) =>
+                    this.logger.warn(`Unpaid subscription ${pendingSubscriptionId} not cancelled: ${this.extractRazorpayError(err) ?? err}`),
+                );
+            }
+        }
+
         this.logger.log(
             `Creating subscription: planId=${planId} userEmail=${user.email} currency=${currency}`,
         );
@@ -236,6 +279,39 @@ export class BillingService {
     }
 
     /**
+     * Confirms a checkout as soon as the browser reports it, without waiting for
+     * the webhook (which cannot reach localhost). The signature proves the result
+     * is Razorpay's; the status is then read from Razorpay, never from the browser.
+     */
+    async verifyOnboardingCheckout(userId: string, dto: VerifyOnboardingCheckoutDto) {
+        const user = await this.prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { pendingExternalSubscriptionId: true },
+        });
+        if (user.pendingExternalSubscriptionId !== dto.razorpay_subscription_id) {
+            throw new BadRequestException('This payment does not belong to your current checkout.');
+        }
+        if (!this.razorpay.verifyCheckoutSignature(dto.razorpay_payment_id, dto.razorpay_subscription_id, dto.razorpay_signature)) {
+            throw new BadRequestException('The payment could not be verified.');
+        }
+
+        let subscription: Awaited<ReturnType<typeof this.razorpay.fetchSubscription>>;
+        try {
+            subscription = await this.razorpay.fetchSubscription(dto.razorpay_subscription_id);
+        } catch (err) {
+            this.rethrowRazorpay('subscription lookup', err);
+        }
+        await this.upsertSubscriptionStatus(
+            subscription.id,
+            this.mapRazorpayStatus(subscription.status),
+            subscription.current_end,
+            subscription.customer_id ?? null,
+        );
+
+        return this.getPendingStatus(userId);
+    }
+
+    /**
      * Atomic helper called from inside OrganizationService.create() and
      * createPersonal()'s `$transaction`. Copies User.pending_* → Organization
      * billing fields, clears the pending fields. Throws if no ACTIVE/AUTHENTICATED
@@ -251,6 +327,7 @@ export class BillingService {
         const user = await tx.user.findUniqueOrThrow({
             where: { id: userId },
             select: {
+                isSuperAdmin: true,
                 pendingBillingPlan: true,
                 pendingBillingInterval: true,
                 pendingBillingCurrency: true,
@@ -263,21 +340,12 @@ export class BillingService {
 
         const status = user.pendingSubscriptionStatus;
 
-        // TEMP: pricing/billing step is hidden from users during onboarding.
-        // Allow orgs to be created without a paid subscription. When billing
-        // ships, remove this early-return to restore the payment gate below.
-        if (!status) {
+        if (!status || !PAID_SUBSCRIPTION_STATUSES.includes(status)) {
+            if (this.isSubscriptionRequired() && !user.isSuperAdmin) {
+                throw new ForbiddenException('Choose a plan and subscribe before creating a workspace.');
+            }
+            // Billing is off, or a super admin: created without a subscription.
             return;
-        }
-
-        const isPaid =
-            status === SubscriptionStatus.ACTIVE ||
-            status === SubscriptionStatus.AUTHENTICATED;
-
-        if (!isPaid) {
-            throw new ForbiddenException(
-                'Subscription payment required before creating an organization',
-            );
         }
 
         await tx.organization.update({

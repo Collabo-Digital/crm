@@ -71,6 +71,8 @@ export type SubscriptionStatus =
 /** Response from GET /billing/config — used to initialize Razorpay Checkout.js. */
 export interface BillingConfigResponse {
   razorpayKeyId: string | null;
+  /** The paywall is on: the wizard starts at the Plan step. */
+  required: boolean;
 }
 
 /** Payload for POST /billing/onboarding-checkout. */

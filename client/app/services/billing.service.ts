@@ -7,6 +7,7 @@ import type {
   StartOnboardingCheckoutRequest,
   StartOnboardingCheckoutResponse,
 } from "~/types/api";
+import type { RazorpayPaymentResponse } from "~/types/razorpay";
 
 /**
  * Service layer for billing API endpoints.
@@ -35,6 +36,12 @@ export const billingService = {
   getPendingStatus: () =>
     apiClient
       .get<PendingStatusResponse>("/billing/pending-status")
+      .then((response) => response.data),
+
+  /** Confirm a checkout with the signed result Razorpay handed the browser. */
+  verifyOnboardingCheckout: (payment: RazorpayPaymentResponse) =>
+    apiClient
+      .post<PendingStatusResponse>("/billing/onboarding-checkout/verify", payment)
       .then((response) => response.data),
 
   /** The plans and their prices, in rupees and dollars. */
