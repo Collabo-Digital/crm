@@ -328,6 +328,8 @@ model Organization {
   billingProvider        BillingProvider?    @map("billing_provider")
   subscriptionStatus     SubscriptionStatus? @map("subscription_status")
   currentPeriodEnd       DateTime?           @map("current_period_end")
+  /// Free months: Razorpay's first charge is on this date, and no usage is billed before it.
+  trialEndsAt            DateTime?           @map("trial_ends_at")
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
   lowStockThreshold      Int                 @default(10) @map("low_stock_threshold")
@@ -4070,6 +4072,32 @@ model UsageMonth {
 
   @@id([organizationId, period])
   @@map("usage_months")
+}
+
+enum FreePlanGrantStatus {
+  PENDING
+  USED
+  REVOKED
+}
+
+/// Free months given to one customer, matched to their sign-up by email. Only
+/// one PENDING grant per email (a partial unique index in the migration).
+model FreePlanGrant {
+  id          String              @id @default(cuid())
+  /// Lower-cased, as users.email is.
+  email       String
+  plan        BillingPlan
+  freeMonths  Int                 @map("free_months")
+  note        String?
+  status      FreePlanGrantStatus @default(PENDING)
+  /// Set when checkout starts: the start date given to the Razorpay subscription.
+  trialEndsAt DateTime?           @map("trial_ends_at")
+  createdById String              @map("created_by_id")
+  usedByOrgId String?             @map("used_by_org_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  @@map("free_plan_grants")
 }
 
 enum UsageBillStatus {

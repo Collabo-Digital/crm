@@ -75,6 +75,8 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
                 subscriptionStatus: SubscriptionStatus.ACTIVE,
                 billingPlan: { in: USAGE_PRICED },
                 createdAt: { lt: periodRange(period).end },
+                // Free months: usage is billed from the first full month after they end.
+                OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: periodRange(period).start } }],
                 // Not yet billed, or a bill that may be taken up again.
                 usageBills: {
                     none: {

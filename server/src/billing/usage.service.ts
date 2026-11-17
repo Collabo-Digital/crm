@@ -47,6 +47,7 @@ export class UsageService {
                 externalSubscriptionId: true,
                 subscriptionStatus: true,
                 currentPeriodEnd: true,
+                trialEndsAt: true,
             },
         });
         const period = periodOf(new Date());
@@ -68,6 +69,8 @@ export class UsageService {
                     status: org.subscriptionStatus,
                     currency,
                     currentPeriodEnd: org.currentPeriodEnd,
+                    // Free months: nothing is charged before this date.
+                    trialEndsAt: org.trialEndsAt,
                 }
                 : null,
             // What this month would add on the current plan. None without a

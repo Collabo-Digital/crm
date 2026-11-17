@@ -3,6 +3,7 @@ import type {
   BillingConfigResponse,
   BillingPlansResponse,
   BillingUsageSummary,
+  OnboardingPlanResponse,
   PendingStatusResponse,
   StartOnboardingCheckoutRequest,
   StartOnboardingCheckoutResponse,
@@ -36,6 +37,12 @@ export const billingService = {
   getPendingStatus: () =>
     apiClient
       .get<PendingStatusResponse>("/billing/pending-status")
+      .then((response) => response.data),
+
+  /** The free months waiting for this user, if any were granted. */
+  getOnboardingPlan: () =>
+    apiClient
+      .get<OnboardingPlanResponse>("/billing/onboarding-plan")
       .then((response) => response.data),
 
   /** Confirm a checkout with the signed result Razorpay handed the browser. */

@@ -1,13 +1,14 @@
 import { ConfigService } from '@nestjs/config';
-import { SubscriptionStatus } from '@prisma/client';
+import { BillingInterval, BillingPlan, SubscriptionStatus } from '@prisma/client';
 
 import { BillingService } from './billing.service';
 
 describe('BillingService.applyPendingSubscriptionToOrg', () => {
     const service = new BillingService({} as never, {} as never, new ConfigService({}), {} as never);
-    const tx = (pending: Record<string, unknown>) => ({
+    const tx = (pending: Record<string, unknown>, freePlanGrant: Record<string, unknown> | null = null) => ({
         user: { findUniqueOrThrow: jest.fn().mockResolvedValue(pending), update: jest.fn() },
         organization: { update: jest.fn() },
+        freePlanGrant: { findFirst: jest.fn().mockResolvedValue(freePlanGrant), update: jest.fn() },
     });
 
     it('gives the new organization the plan, interval and currency that were paid for', async () => {
@@ -26,6 +27,18 @@ describe('BillingService.applyPendingSubscriptionToOrg', () => {
             data: expect.objectContaining({ billingPlan: 'BASIC', billingInterval: 'MONTHLY', billingCurrency: 'USD', externalSubscriptionId: 'sub_1', subscriptionStatus: 'ACTIVE' }),
         });
         expect(t.user.update.mock.calls[0][0].data).toMatchObject({ pendingBillingPlan: null, pendingBillingCurrency: null, pendingExternalSubscriptionId: null });
+    });
+
+    it('puts the free-until date on the organization and marks the free months used', async () => {
+        const trialEndsAt = new Date('2027-05-17T00:00:00Z');
+        const transaction = tx(
+            { email: 'owner@example.com', pendingBillingPlan: 'GROWTH', pendingExternalSubscriptionId: 'sub_1', pendingSubscriptionStatus: SubscriptionStatus.AUTHENTICATED },
+            { id: 'grant_1', trialEndsAt },
+        );
+        await service.applyPendingSubscriptionToOrg(transaction as never, 'u_1', 'org_1');
+        const [organizationUpdate] = transaction.organization.update.mock.calls[0] as [{ data: Record<string, unknown> }];
+        expect(organizationUpdate.data).toMatchObject({ billingPlan: 'GROWTH', subscriptionStatus: 'AUTHENTICATED', trialEndsAt });
+        expect(transaction.freePlanGrant.update).toHaveBeenCalledWith({ where: { id: 'grant_1' }, data: { status: 'USED', usedByOrgId: 'org_1' } });
     });
 
     it('leaves an organization made without a subscription as it is, while the payment step is off', async () => {
@@ -76,5 +89,94 @@ describe('BillingService.cancelOrganizationSubscription', () => {
         razorpay.fetchSubscription.mockRejectedValue(new Error('timeout'));
         await expect(service.cancelOrganizationSubscription('org_1')).rejects.toThrow('could not be cancelled');
         expect(prisma.organization.update).not.toHaveBeenCalled();
+    });
+});
+
+describe('BillingService free months', () => {
+    const SIX_MONTHS_MS = 6 * 30 * 24 * 60 * 60 * 1000;
+
+    function build(options: {
+        user?: Record<string, unknown>;
+        freePlanGrant?: Record<string, unknown> | null;
+        subscribedCustomerCount?: number;
+    }) {
+        const prisma = {
+            user: {
+                findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'u_1', email: 'owner@example.com', ...options.user }),
+                update: jest.fn(),
+                count: jest.fn().mockResolvedValue(options.subscribedCustomerCount ?? 0),
+            },
+            freePlanGrant: { findFirst: jest.fn().mockResolvedValue(options.freePlanGrant ?? null), update: jest.fn() },
+            $transaction: jest.fn().mockResolvedValue(undefined),
+        };
+        const razorpay = {
+            fetchSubscription: jest.fn().mockResolvedValue({ id: 'sub_old', status: 'created' }),
+            createSubscription: jest.fn().mockResolvedValue({ id: 'sub_new' }),
+            cancelSubscription: jest.fn().mockResolvedValue(undefined),
+            getKeyId: jest.fn().mockReturnValue('rzp_test_1'),
+        };
+        const config = new ConfigService({ billing: { plans: { BASIC: { INR: 'plan_basic' }, GROWTH: { INR: 'plan_growth' } } } });
+        const service = new BillingService(prisma as never, razorpay as never, config, {} as never);
+        return { service, prisma, razorpay };
+    }
+
+    const startCheckout = (service: BillingService) =>
+        service.startOnboardingCheckout('u_1', BillingPlan.BASIC, BillingInterval.MONTHLY, 'INR');
+
+    it('subscribes to the granted plan, whatever was picked, with the first charge after the free months', async () => {
+        const { service, prisma, razorpay } = build({ freePlanGrant: { id: 'grant_1', plan: BillingPlan.GROWTH, freeMonths: 6, trialEndsAt: null } });
+        await startCheckout(service);
+
+        const [createdSubscription] = razorpay.createSubscription.mock.calls[0] as [{ planId: string; startAt: Date }];
+        expect(createdSubscription.planId).toBe('plan_growth');
+        const monthsAhead = (createdSubscription.startAt.getTime() - Date.now()) / SIX_MONTHS_MS;
+        expect(monthsAhead).toBeGreaterThan(0.95);
+        expect(monthsAhead).toBeLessThan(1.05);
+        expect(prisma.freePlanGrant.update).toHaveBeenCalledWith({ where: { id: 'grant_1' }, data: { trialEndsAt: createdSubscription.startAt } });
+    });
+
+    it('charges straight away without a grant', async () => {
+        const { service, razorpay } = build({});
+        await startCheckout(service);
+
+        const [createdSubscription] = razorpay.createSubscription.mock.calls[0] as [{ planId: string; startAt?: Date }];
+        expect(createdSubscription.planId).toBe('plan_basic');
+        expect(createdSubscription.startAt).toBeUndefined();
+    });
+
+    it('replaces a checkout opened before the free months were granted', async () => {
+        const { service, razorpay } = build({
+            user: { pendingExternalSubscriptionId: 'sub_old', pendingBillingPlan: BillingPlan.GROWTH, pendingBillingCurrency: 'INR' },
+            freePlanGrant: { id: 'grant_1', plan: BillingPlan.GROWTH, freeMonths: 6, trialEndsAt: null },
+        });
+        const checkout = await startCheckout(service);
+
+        expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_old');
+        expect(checkout.subscriptionId).toBe('sub_new');
+    });
+
+    it('reuses an unpaid checkout that already carries the free months', async () => {
+        const { service, razorpay } = build({
+            user: { pendingExternalSubscriptionId: 'sub_old', pendingBillingPlan: BillingPlan.GROWTH, pendingBillingCurrency: 'INR' },
+            freePlanGrant: { id: 'grant_1', plan: BillingPlan.GROWTH, freeMonths: 6, trialEndsAt: new Date('2027-05-17T00:00:00Z') },
+        });
+        const checkout = await startCheckout(service);
+
+        expect(checkout.subscriptionId).toBe('sub_old');
+        expect(razorpay.createSubscription).not.toHaveBeenCalled();
+    });
+
+    it('does not revoke free months the customer has already subscribed with', async () => {
+        const { service, prisma } = build({ freePlanGrant: { id: 'grant_1', email: 'owner@example.com' }, subscribedCustomerCount: 1 });
+
+        await expect(service.revokeFreePlanGrant('grant_1')).rejects.toThrow('already subscribed');
+        expect(prisma.freePlanGrant.update).not.toHaveBeenCalled();
+    });
+
+    it('revokes free months nobody has subscribed with', async () => {
+        const { service, prisma } = build({ freePlanGrant: { id: 'grant_1', email: 'owner@example.com' } });
+
+        await expect(service.revokeFreePlanGrant('grant_1')).resolves.toEqual({ revoked: true });
+        expect(prisma.freePlanGrant.update).toHaveBeenCalledWith({ where: { id: 'grant_1' }, data: { status: 'REVOKED' } });
     });
 });

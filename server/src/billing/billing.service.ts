@@ -10,11 +10,14 @@ import { ConfigService } from '@nestjs/config';
 import {
     BillingInterval,
     BillingPlan,
+    FreePlanGrantStatus,
     Prisma,
     SubscriptionStatus,
 } from '@prisma/client';
 
+import { normalizeEmail } from '../common/utils/email.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
 import { BILLING_CURRENCIES, BillingCurrency, GST_PERCENT, PLANS, pricingPlan } from './pricing';
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
@@ -79,6 +82,16 @@ const PAID_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
     SubscriptionStatus.ACTIVE,
     SubscriptionStatus.AUTHENTICATED,
 ];
+
+/** The same day `months` later, or the last day of that month when it is shorter (31 Aug + 6 → 28 Feb). */
+function addMonths(startDate: Date, monthCount: number): Date {
+    const shiftedDate = new Date(startDate);
+    shiftedDate.setMonth(shiftedDate.getMonth() + monthCount);
+    // The day rolled into the next month (31 → 3): step back to the last day of the intended month.
+    const dayOverflowed = shiftedDate.getDate() !== startDate.getDate();
+    if (dayOverflowed) shiftedDate.setDate(0);
+    return shiftedDate;
+}
 
 /**
  * Orchestrates the onboarding payment flow.
@@ -177,6 +190,14 @@ export class BillingService {
         interval: BillingInterval,
         currency: BillingCurrency,
     ) {
+        const user = await this.prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+        });
+
+        // Free months: the grant decides the plan, whatever the browser sent.
+        const freePlanGrant = await this.findPendingFreePlanGrant(user.email);
+        if (freePlanGrant) plan = freePlanGrant.plan;
+
         const pricing = pricingPlan(plan);
         if (!pricing.selfServe) {
             throw new BadRequestException(`${pricing.name} is set up with the Collabo team. Talk to us to start it.`);
@@ -188,10 +209,6 @@ export class BillingService {
         if (!planId) {
             throw new BadRequestException(`The ${pricing.name} plan cannot be bought in ${currency} yet.`);
         }
-        const user = await this.prisma.user.findUniqueOrThrow({
-            where: { id: userId },
-        });
-
 
         // One checkout at a time, so nobody ends up on two subscriptions.
         const pendingSubscriptionId = user.pendingExternalSubscriptionId;
@@ -209,7 +226,13 @@ export class BillingService {
                 throw new ConflictException('You have already subscribed. Continue setting up your workspace.');
             }
             if (liveStatus === SubscriptionStatus.CREATED) {
-                if (user.pendingBillingPlan === plan && user.pendingBillingCurrency === currency) {
+                // With free months, only a checkout that was started with them is reused:
+                // one opened before the grant existed would charge straight away.
+                const isSameCheckout =
+                    user.pendingBillingPlan === plan &&
+                    user.pendingBillingCurrency === currency &&
+                    (!freePlanGrant || freePlanGrant.trialEndsAt !== null);
+                if (isSameCheckout) {
                     return { subscriptionId: pendingSubscriptionId, razorpayKeyId: this.razorpay.getKeyId(), currency };
                 }
                 // A different plan was picked: drop the unpaid one. It can never
@@ -224,12 +247,16 @@ export class BillingService {
             `Creating subscription: planId=${planId} userEmail=${user.email} currency=${currency}`,
         );
 
+        // Free months: Razorpay makes the first charge on this date, not today.
+        const trialEndsAt = freePlanGrant ? addMonths(new Date(), freePlanGrant.freeMonths) : null;
+
         let subscription: Awaited<
             ReturnType<typeof this.razorpay.createSubscription>
         >;
         try {
             subscription = await this.razorpay.createSubscription({
                 planId,
+                ...(trialEndsAt ? { startAt: trialEndsAt } : {}),
                 notifyEmail: user.email,
                 notes: { userId, plan, interval, currency },
             });
@@ -237,19 +264,25 @@ export class BillingService {
             this.rethrowRazorpay('subscription creation', err);
         }
 
-        await this.prisma.user.update({
-            where: { id: userId },
-            data: {
-                pendingBillingPlan: plan,
-                pendingBillingInterval: interval,
-                pendingBillingCurrency: currency,
-                pendingExternalSubscriptionId: subscription.id,
-                pendingSubscriptionStatus: SubscriptionStatus.CREATED,
-                pendingCurrentPeriodEnd: null,
-                // pendingExternalCustomerId will be populated from the webhook
-                // payload (subscription.activated.entity.customer_id).
-            },
-        });
+        // One transaction, so the pending subscription and the grant's start date cannot disagree.
+        await this.prisma.$transaction([
+            this.prisma.user.update({
+                where: { id: userId },
+                data: {
+                    pendingBillingPlan: plan,
+                    pendingBillingInterval: interval,
+                    pendingBillingCurrency: currency,
+                    pendingExternalSubscriptionId: subscription.id,
+                    pendingSubscriptionStatus: SubscriptionStatus.CREATED,
+                    pendingCurrentPeriodEnd: null,
+                    // pendingExternalCustomerId will be populated from the webhook
+                    // payload (subscription.activated.entity.customer_id).
+                },
+            }),
+            ...(freePlanGrant
+                ? [this.prisma.freePlanGrant.update({ where: { id: freePlanGrant.id }, data: { trialEndsAt } })]
+                : []),
+        ]);
 
         return {
             subscriptionId: subscription.id,
@@ -276,6 +309,63 @@ export class BillingService {
             interval: user.pendingBillingInterval,
             subscriptionId: user.pendingExternalSubscriptionId,
         };
+    }
+
+    private findPendingFreePlanGrant(customerEmail: string) {
+        return this.prisma.freePlanGrant.findFirst({
+            where: { email: normalizeEmail(customerEmail), status: FreePlanGrantStatus.PENDING },
+        });
+    }
+
+    /** What the Plan step offers this user: their free months, if any were granted. */
+    async getOnboardingPlan(userId: string) {
+        const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
+        const freePlanGrant = await this.findPendingFreePlanGrant(user.email);
+        if (!freePlanGrant) return { freePlan: null };
+        return {
+            freePlan: {
+                plan: freePlanGrant.plan,
+                freeMonths: freePlanGrant.freeMonths,
+                firstChargeAt: freePlanGrant.trialEndsAt ?? addMonths(new Date(), freePlanGrant.freeMonths),
+            },
+        };
+    }
+
+    listFreePlanGrants() {
+        return this.prisma.freePlanGrant.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+    }
+
+    async createFreePlanGrant(adminUserId: string, dto: CreateFreePlanGrantDto) {
+        const customerEmail = normalizeEmail(dto.email);
+        const existingPendingGrant = await this.findPendingFreePlanGrant(customerEmail);
+        if (existingPendingGrant) {
+            throw new ConflictException('This email already has free months waiting. Revoke that grant first.');
+        }
+        return this.prisma.freePlanGrant.create({
+            data: { email: customerEmail, plan: dto.plan, freeMonths: dto.freeMonths, note: dto.note, createdById: adminUserId },
+        });
+    }
+
+    async revokeFreePlanGrant(grantId: string) {
+        const freePlanGrant = await this.prisma.freePlanGrant.findFirst({
+            where: { id: grantId, status: FreePlanGrantStatus.PENDING },
+        });
+        if (!freePlanGrant) throw new BadRequestException('There is no open grant with that id.');
+
+        // Once the customer has authorised a subscription on these terms, Razorpay
+        // holds the start date: taking the grant back would not change the charge.
+        const subscribedCustomerCount = await this.prisma.user.count({
+            where: { email: freePlanGrant.email, pendingSubscriptionStatus: { in: PAID_SUBSCRIPTION_STATUSES } },
+        });
+        if (subscribedCustomerCount > 0) {
+            throw new ConflictException('The customer has already subscribed with these free months.');
+        }
+
+        await this.prisma.freePlanGrant.update({
+            where: { id: grantId },
+            data: { status: FreePlanGrantStatus.REVOKED },
+        });
+        return { revoked: true };
     }
 
     /**
@@ -327,6 +417,7 @@ export class BillingService {
         const user = await tx.user.findUniqueOrThrow({
             where: { id: userId },
             select: {
+                email: true,
                 isSuperAdmin: true,
                 pendingBillingPlan: true,
                 pendingBillingInterval: true,
@@ -348,6 +439,11 @@ export class BillingService {
             return;
         }
 
+        // Free months the customer subscribed with are spent on this workspace.
+        const freePlanGrant = await tx.freePlanGrant.findFirst({
+            where: { email: user.email, status: FreePlanGrantStatus.PENDING, trialEndsAt: { not: null } },
+        });
+
         await tx.organization.update({
             where: { id: orgId },
             data: {
@@ -359,6 +455,7 @@ export class BillingService {
                 billingProvider: 'RAZORPAY',
                 subscriptionStatus: status,
                 currentPeriodEnd: user.pendingCurrentPeriodEnd,
+                trialEndsAt: freePlanGrant?.trialEndsAt ?? null,
             },
         });
 
@@ -374,6 +471,13 @@ export class BillingService {
                 pendingCurrentPeriodEnd: null,
             },
         });
+
+        if (freePlanGrant) {
+            await tx.freePlanGrant.update({
+                where: { id: freePlanGrant.id },
+                data: { status: FreePlanGrantStatus.USED, usedByOrgId: orgId },
+            });
+        }
     }
 
     /**

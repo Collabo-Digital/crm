@@ -115,6 +115,8 @@ export class RazorpayService implements OnModuleInit {
     async createSubscription(input: {
         planId: string;
         totalCount?: number;
+        /** Free months: the first charge is made on this date; until then the subscription is only authorised. */
+        startAt?: Date;
         notes?: Record<string, string>;
         /** Pre-fills the email field in Razorpay's hosted checkout modal. */
         notifyEmail?: string;
@@ -133,6 +135,7 @@ export class RazorpayService implements OnModuleInit {
                 // 120 monthly cycles ≈ 10 years — subscriptions end via cancel,
                 // not expiry, so this is effectively "no end".
                 total_count: input.totalCount ?? 120,
+                ...(input.startAt ? { start_at: Math.floor(input.startAt.getTime() / 1000) } : {}),
                 notes: input.notes,
                 ...(Object.keys(notifyInfo).length > 0
                     ? { notify_info: notifyInfo }

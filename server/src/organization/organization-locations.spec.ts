@@ -68,7 +68,7 @@ describe('sign-up creates the Main warehouse with warehousing on', () => {
 
   it('for a personal workspace', async () => {
     const { service, tx } = build();
-    await service.createPersonal('u_1', 'Asha', { billingPlan: 'BASIC' } as any);
+    await service.createPersonal('u_1', 'Asha');
     expectMainWarehouse(tx);
   });
 });

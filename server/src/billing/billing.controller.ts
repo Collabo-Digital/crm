@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
 
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { NoOrgRequired } from '../auth/decorators/no-org-required.decorator';
+import { SuperAdmin } from '../auth/decorators/super-admin.decorator';
 import { BillingService } from './billing.service';
 import { RazorpayService } from './razorpay.service';
+import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
 import { StartOnboardingCheckoutDto } from './dto/start-onboarding-checkout.dto';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 
@@ -54,5 +56,30 @@ export class BillingController {
     @Post('onboarding-checkout/verify')
     verifyOnboardingCheckout(@CurrentUser() user: JwtPayload, @Body() dto: VerifyOnboardingCheckoutDto) {
         return this.billing.verifyOnboardingCheckout(user.sub, dto);
+    }
+
+    /** The free months waiting for this user, if the Collabo team granted any. */
+    @Get('onboarding-plan')
+    getOnboardingPlan(@CurrentUser() user: JwtPayload) {
+        return this.billing.getOnboardingPlan(user.sub);
+    }
+
+    // Collabo team only: free months for a customer, given before they sign up.
+    @Get('free-plan-grants')
+    @SuperAdmin()
+    listFreePlanGrants() {
+        return this.billing.listFreePlanGrants();
+    }
+
+    @Post('free-plan-grants')
+    @SuperAdmin()
+    createFreePlanGrant(@CurrentUser() adminUser: JwtPayload, @Body() dto: CreateFreePlanGrantDto) {
+        return this.billing.createFreePlanGrant(adminUser.sub, dto);
+    }
+
+    @Delete('free-plan-grants/:grantId')
+    @SuperAdmin()
+    revokeFreePlanGrant(@Param('grantId') grantId: string) {
+        return this.billing.revokeFreePlanGrant(grantId);
     }
 }

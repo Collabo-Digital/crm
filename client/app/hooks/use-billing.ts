@@ -6,6 +6,7 @@ export const billingKeys = {
   plans: () => [...billingKeys.all, "plans"] as const,
   config: () => [...billingKeys.all, "config"] as const,
   pendingSubscription: () => [...billingKeys.all, "pending-subscription"] as const,
+  onboardingPlan: () => [...billingKeys.all, "onboarding-plan"] as const,
   usage: (orgId: string) => [...billingKeys.all, "usage", orgId] as const,
 };
 
@@ -33,6 +34,11 @@ export function usePendingSubscription(enabled: boolean) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+}
+
+/** The free months the Collabo team gave this user, for the Plan step. */
+export function useOnboardingPlan() {
+  return useQuery({ queryKey: billingKeys.onboardingPlan(), queryFn: billingService.getOnboardingPlan });
 }
 
 /** The organization's plan, this month's usage and its usage bills (owners and admins). */

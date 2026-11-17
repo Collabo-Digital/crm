@@ -7,9 +7,10 @@ import { toast } from "sonner";
 import { StepFrame } from "~/components/app/onboarding/step-frame";
 import { CurrencyToggle, PlanCards, PRICING_NOTE } from "~/components/billing/plan-cards";
 import { Button } from "~/components/ui/button";
-import { billingKeys, useBillingPlans } from "~/hooks/use-billing";
+import { billingKeys, useBillingPlans, useOnboardingPlan } from "~/hooks/use-billing";
 import { useStartOnboardingCheckoutMutation } from "~/hooks/use-billing-mutations";
 import { useOnboardingWizard } from "~/hooks/use-onboarding";
+import { formatDate } from "~/lib/format-date";
 import { loadScript } from "~/lib/load-script";
 import { signOut } from "~/lib/sign-out";
 import { billingService } from "~/services/billing.service";
@@ -47,11 +48,16 @@ export default function ChoosePlanPage() {
   const { isSubscribed, subscribedPlan } = useOnboardingWizard();
   const { data: catalog, isError: hasCatalogFailed } = useBillingPlans();
   const startCheckout = useStartOnboardingCheckoutMutation();
+  // Free months from the Collabo team: they fix the plan, and the first charge waits until they end.
+  const { data: onboardingPlan } = useOnboardingPlan();
+  const freePlan = onboardingPlan?.freePlan ?? null;
 
   const [selectedPlan, setSelectedPlan] = useState<BillingPlan | undefined>();
   const [currency, setCurrency] = useState<BillingCurrency>("INR");
   const [isCheckoutScriptReady, setIsCheckoutScriptReady] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  // True only after Razorpay reports a payment: before that the payment window is still open.
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const isMounted = useRef(true);
 
@@ -65,6 +71,11 @@ export default function ChoosePlanPage() {
     };
   }, []);
 
+  const planToSubscribe = freePlan?.plan ?? selectedPlan;
+  const planToSubscribeName = catalog?.plans.find((plan) => plan.id === planToSubscribe)?.name ?? "";
+  const canBuyInCurrency = !!planToSubscribe && (catalog?.checkout[planToSubscribe] ?? []).includes(currency);
+  const firstChargeDate = freePlan ? formatDate(freePlan.firstChargeAt) : null;
+
   function handleCurrencyChange(nextCurrency: BillingCurrency) {
     setCurrency(nextCurrency);
     // A plan that cannot be bought in the new currency is unpicked.
@@ -75,6 +86,7 @@ export default function ChoosePlanPage() {
 
   /** Ask the server to confirm the payment, retrying while Razorpay catches up. */
   async function confirmPayment(payment: RazorpayPaymentResponse) {
+    setIsConfirmingPayment(true);
     let subscription: PendingStatusResponse | null = null;
     for (let attempt = 1; attempt <= VERIFY_ATTEMPTS && isMounted.current; attempt++) {
       subscription = await billingService.verifyOnboardingCheckout(payment).catch(() => null);
@@ -90,25 +102,27 @@ export default function ChoosePlanPage() {
       return;
     }
     setIsProcessing(false);
+    setIsConfirmingPayment(false);
     toast.warning("Your payment is still being confirmed. Refresh this page in a minute.");
   }
 
   async function handleSubscribe() {
-    if (!selectedPlan) return;
+    if (!planToSubscribe) return;
     setIsProcessing(true);
     try {
       const checkout = await startCheckout.mutateAsync({
-        billingPlan: selectedPlan,
+        billingPlan: planToSubscribe,
         billingInterval: "MONTHLY",
         currency,
       });
-      const selectedPlanName = catalog?.plans.find((plan) => plan.id === selectedPlan)?.name ?? "";
 
       new window.Razorpay({
         key: checkout.razorpayKeyId,
         subscription_id: checkout.subscriptionId,
         name: "Collabo CRM",
-        description: `${selectedPlanName} plan, billed monthly`,
+        description: firstChargeDate
+          ? `${planToSubscribeName} plan, free until ${firstChargeDate}`
+          : `${planToSubscribeName} plan, billed monthly`,
         prefill: {
           name: `${user?.firstName ?? ""} ${user?.lastName ?? ""}`.trim(),
           email: user?.email ?? "",
@@ -153,6 +167,7 @@ export default function ChoosePlanPage() {
         <p className="flex items-center gap-2 rounded-lg border border-border bg-card p-4 text-body font-medium">
           <CircleCheck className="size-5 shrink-0 text-brand-strong" aria-hidden />
           {subscribedPlanName ? `${subscribedPlanName} plan · subscribed` : "Subscribed"}
+          {firstChargeDate ? ` · free until ${firstChargeDate}` : ""}
         </p>
       </StepFrame>
     );
@@ -160,28 +175,59 @@ export default function ChoosePlanPage() {
 
   return (
     <StepFrame
-      title="Choose your plan"
-      description="Pick a plan and subscribe to start setting up your workspace."
+      title={freePlan ? "Your plan is ready" : "Choose your plan"}
+      description={
+        freePlan
+          ? "Subscribe to start setting up your workspace. Nothing is charged during your free months."
+          : "Pick a plan and subscribe to start setting up your workspace."
+      }
       exit={signOutButton}
       footer={
         <Button
           size="lg"
           className="ml-auto h-11 px-5"
-          disabled={!selectedPlan || !isCheckoutScriptReady || isProcessing}
+          disabled={!canBuyInCurrency || !isCheckoutScriptReady || isProcessing}
           onClick={() => void handleSubscribe()}
         >
           {isProcessing ? <Loader2 className="animate-spin" aria-hidden /> : null}
-          {isProcessing ? "Confirming payment…" : "Continue to payment"}
+          {isConfirmingPayment
+            ? "Confirming payment…"
+            : isProcessing
+              ? "Waiting for payment…"
+              : freePlan
+                ? "Start free"
+                : "Continue to payment"}
           {!isProcessing && <ArrowRight aria-hidden />}
         </Button>
       }
     >
+      {freePlan && (
+        <p className="flex items-start gap-2 rounded-lg border border-border bg-card p-4 text-body">
+          <CircleCheck className="mt-0.5 size-5 shrink-0 text-brand-strong" aria-hidden />
+          <span>
+            <span className="font-medium">
+              {planToSubscribeName} is free for {freePlan.freeMonths} {freePlan.freeMonths === 1 ? "month" : "months"}.
+            </span>{" "}
+            You set up your payment method now, and the first monthly charge is taken on {firstChargeDate}.
+          </span>
+        </p>
+      )}
+
       <div className="flex justify-end">
         <CurrencyToggle value={currency} onChange={handleCurrencyChange} />
       </div>
 
       {catalog ? (
-        <PlanCards catalog={catalog} currency={currency} selected={selectedPlan} onSelect={setSelectedPlan} />
+        freePlan ? (
+          // The free months are for one plan: only that one is shown, already chosen.
+          <PlanCards
+            catalog={{ ...catalog, plans: catalog.plans.filter((plan) => plan.id === freePlan.plan) }}
+            currency={currency}
+            selected={freePlan.plan}
+          />
+        ) : (
+          <PlanCards catalog={catalog} currency={currency} selected={selectedPlan} onSelect={setSelectedPlan} />
+        )
       ) : (
         <p className="py-10 text-center text-body text-muted-foreground">
           {hasCatalogFailed ? "The plans could not be loaded. Refresh to try again." : "Loading plans…"}

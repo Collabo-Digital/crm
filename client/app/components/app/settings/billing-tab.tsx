@@ -137,6 +137,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
   const sub = summary.subscription;
   const plan = sub ? catalog?.plans.find((p) => p.id === sub.plan) ?? null : null;
   const estimate = summary.estimate;
+  const isInFreeMonths = !!sub?.trialEndsAt && new Date(sub.trialEndsAt).getTime() > Date.now();
 
   return (
     <div className="space-y-5">
@@ -148,6 +149,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
               <p className="text-xs text-muted-foreground">
                 {SUBSCRIPTION_STATUS[sub.status]}
                 {sub.currentPeriodEnd && sub.status === "ACTIVE" ? ` · renews ${formatDate(sub.currentPeriodEnd)}` : ""}
+                {isInFreeMonths ? ` · free until ${formatDate(sub.trialEndsAt)}, then charged monthly` : ""}
               </p>
             </div>
             {plan.price && (

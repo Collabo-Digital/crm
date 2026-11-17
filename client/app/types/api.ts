@@ -169,6 +169,8 @@ export interface BillingUsageSummary {
     status: SubscriptionStatus;
     currency: BillingCurrency;
     currentPeriodEnd: string | null;
+    /** Free months: the date of the first charge; null without them. */
+    trialEndsAt: string | null;
   } | null;
   /** What this month would add on the plan, in the subscription's currency; null without a usage-priced subscription. */
   estimate: UsageCharges | null;
@@ -180,6 +182,16 @@ export interface StartOnboardingCheckoutResponse {
   subscriptionId: string;
   razorpayKeyId: string;
   currency: "INR" | "USD";
+}
+
+/** Response from GET /billing/onboarding-plan: the free months the Collabo team gave this user, if any. */
+export interface OnboardingPlanResponse {
+  freePlan: {
+    plan: BillingPlan;
+    freeMonths: number;
+    /** When the first payment is taken. */
+    firstChargeAt: string;
+  } | null;
 }
 
 /** Response from GET /billing/pending-status — polled while waiting for the webhook. */

@@ -9,7 +9,6 @@ import { AllowInfluencer } from '../auth/decorators/allow-influencer.decorator';
 import { UserService } from '../user/user.service';
 import { OrganizationService } from './organization.service';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
-import { CreatePersonalDto } from './dto/create-personal.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
 import { UpgradeToOrganizationDto } from './dto/upgrade-to-organization.dto';
 import { DeleteOrganizationDto } from './dto/delete-organization.dto';
@@ -33,14 +32,12 @@ export class OrganizationController {
 
   // POST /api/v1/organizations/personal — create personal workspace
   // WHY we need UserService? To get the user's firstName for the workspace name.
-  // The body carries the plan chosen during onboarding.
+  // No body is read: the plan comes from the subscription the user paid for,
+  // never from the request (see BillingService.applyPendingSubscriptionToOrg).
   @Post('personal')
-  async createPersonal(
-    @CurrentUser() user: JwtPayload,
-    @Body() dto: CreatePersonalDto,
-  ) {
+  async createPersonal(@CurrentUser() user: JwtPayload) {
     const fullUser = await this.userService.findById(user.sub);
-    return this.orgService.createPersonal(user.sub, fullUser!.firstName, dto);
+    return this.orgService.createPersonal(user.sub, fullUser!.firstName);
   }
 
   // GET /api/v1/organizations — list user's orgs (for org switcher UI)

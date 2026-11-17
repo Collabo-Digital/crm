@@ -23,7 +23,6 @@ import { BillingService } from '../billing/billing.service';
 import { ChannelService } from '../channel/channel.service';
 import { ensureDefaultLocation } from '../inventory/default-location';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
-import { CreatePersonalDto } from './dto/create-personal.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
 import { UpgradeToOrganizationDto } from './dto/upgrade-to-organization.dto';
 import { DeleteOrganizationDto } from './dto/delete-organization.dto';
@@ -92,7 +91,7 @@ export class OrganizationService {
   // ─── CREATE PERSONAL WORKSPACE ───
   // Creates a solo workspace (type: PERSONAL) — one member, no team features.
   // Same payment gate as create() above.
-  async createPersonal(userId: string, firstName: string, dto: CreatePersonalDto) {
+  async createPersonal(userId: string, firstName: string) {
     const existing = await this.prisma.organization.findFirst({
       where: {
         type: OrganizationType.PERSONAL,
