@@ -113,3 +113,15 @@ export function useUserModerationMutations(userId: string) {
         }),
     };
 }
+
+/** Cancel the subscription of one of the user's workspaces, then reload the user so the row updates. */
+export function useCancelSubscriptionMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (organizationId: string) => adminService.cancelSubscription(organizationId),
+        onSuccess: () => toast.success("Subscription cancelled."),
+        onError: (error) => handleMutationError(error, "The subscription could not be cancelled."),
+        // Reload after a refusal too: the row may be out of date, e.g. the subscription was already cancelled elsewhere.
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}

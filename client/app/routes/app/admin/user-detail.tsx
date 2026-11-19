@@ -13,9 +13,12 @@ import {
 } from "lucide-react";
 import {
     useAdminUserDetail,
+    useCancelSubscriptionMutation,
     useImpersonate,
     useUserModerationMutations,
 } from "~/hooks/use-admin-queries";
+import { formatDate } from "~/lib/format-date";
+import type { AdminUserMembership } from "~/services/admin.service";
 import { useAuthStore } from "~/stores/auth.store";
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
@@ -75,10 +78,29 @@ const CONFIRM_LABELS: Record<
     },
 };
 
+const PLAN_NAME: Record<AdminUserMembership["billingPlan"], string> = {
+    BASIC: "Basic",
+    GROWTH: "Growth",
+    ADVANCE: "Enterprise",
+};
+
+/** One line on what the workspace pays for: "Growth · renews 18 Dec 2026", or that it pays for nothing. */
+function billingLine(membership: AdminUserMembership): string {
+    if (!membership.subscriptionStatus) return "No subscription";
+    const planName = PLAN_NAME[membership.billingPlan];
+    if (!membership.hasLiveSubscription) return `${planName} · subscription ended`;
+    const isInFreeMonths = !!membership.trialEndsAt && new Date(membership.trialEndsAt).getTime() > Date.now();
+    if (isInFreeMonths) return `${planName} · free until ${formatDate(membership.trialEndsAt)}`;
+    if (membership.subscriptionStatus === "ACTIVE" && membership.currentPeriodEnd) {
+        return `${planName} · renews ${formatDate(membership.currentPeriodEnd)}`;
+    }
+    return `${planName} · ${membership.subscriptionStatus.toLowerCase()}`;
+}
+
 /**
  * Super-admin user detail page.
  *
- * - Profile snapshot + memberships
+ * - Profile snapshot + memberships, each with its plan and a Cancel subscription action
  * - "Log in as this user" → org picker → impersonation start
  * - Moderation actions behind a confirm dialog
  */
@@ -91,6 +113,8 @@ export default function UserDetailPage() {
     const impersonate = useImpersonate();
     const moderation = useUserModerationMutations(userId);
     const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+    const cancelSubscription = useCancelSubscriptionMutation(userId);
+    const [membershipToCancel, setMembershipToCancel] = useState<AdminUserMembership | null>(null);
 
     if (!me?.isSuperAdmin || impersonatedBy) {
         return (
@@ -268,20 +292,31 @@ export default function UserDetailPage() {
                     />
                 ) : (
                     <ul className="divide-y">
-                        {user.memberships.map((m) => (
+                        {user.memberships.map((membership) => (
                             <li
-                                key={m.organizationId}
+                                key={membership.organizationId}
                                 className="flex items-center justify-between py-3 text-sm"
                             >
                                 <div>
-                                    <p className="font-medium">{m.orgName}</p>
+                                    <p className="font-medium">{membership.orgName}</p>
                                     <p className="text-xs text-gray-500">
-                                        {m.orgSlug} · {m.orgType}
+                                        {membership.orgSlug} · {membership.orgType}
                                     </p>
+                                    <p className="text-xs text-gray-500">{billingLine(membership)}</p>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <Badge variant="outline">{m.role}</Badge>
-                                    {!m.isActive && (
+                                    {membership.hasLiveSubscription && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={cancelSubscription.isPending}
+                                            onClick={() => setMembershipToCancel(membership)}
+                                        >
+                                            Cancel subscription
+                                        </Button>
+                                    )}
+                                    <Badge variant="outline">{membership.role}</Badge>
+                                    {!membership.isActive && (
                                         <Badge variant="secondary" className="text-[10px]">
                                             inactive
                                         </Badge>
@@ -348,6 +383,38 @@ export default function UserDetailPage() {
                                     {moderation[confirm].isPending
                                         ? "Working..."
                                         : CONFIRM_LABELS[confirm].cta}
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={!!membershipToCancel} onOpenChange={(open) => !open && setMembershipToCancel(null)}>
+                <DialogContent>
+                    {membershipToCancel && (
+                        <>
+                            <DialogHeader>
+                                <DialogTitle>Cancel this subscription?</DialogTitle>
+                                <DialogDescription>
+                                    The {PLAN_NAME[membershipToCancel.billingPlan]} subscription of{" "}
+                                    {membershipToCancel.orgName} ends now and is not charged again. Nothing is
+                                    refunded for the days left, and a plan change in progress is cancelled with
+                                    it. The workspace keeps working. This cannot be undone.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setMembershipToCancel(null)}>
+                                    Keep subscription
+                                </Button>
+                                <Button
+                                    variant="destructive"
+                                    onClick={() => {
+                                        cancelSubscription.mutate(membershipToCancel.organizationId);
+                                        setMembershipToCancel(null);
+                                    }}
+                                >
+                                    Cancel subscription
                                 </Button>
                             </DialogFooter>
                         </>

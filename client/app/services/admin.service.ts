@@ -1,5 +1,5 @@
 import { apiClient } from "~/lib/api-client";
-import type { AuthOrganization, PaginatedResponse, User } from "~/types/api";
+import type { AuthOrganization, BillingPlan, PaginatedResponse, SubscriptionStatus, User } from "~/types/api";
 
 // ─── Types mirroring the NestJS AdminController responses ──────────────────
 
@@ -24,6 +24,13 @@ export interface AdminUserMembership {
     orgType: "PERSONAL" | "ORGANIZATION";
     role: "OWNER" | "ADMIN" | "MANAGER" | "AGENT" | "VIEWER";
     isActive: boolean;
+    billingPlan: BillingPlan;
+    subscriptionStatus: SubscriptionStatus | null;
+    currentPeriodEnd: string | null;
+    /** Free months: the date of the first charge. */
+    trialEndsAt: string | null;
+    /** A subscription Razorpay may still charge: the one Cancel subscription ends. */
+    hasLiveSubscription: boolean;
 }
 
 export interface AdminUserDetail {
@@ -99,4 +106,10 @@ export const adminService = {
 
     forceLogout: (userId: string) =>
         apiClient.post<{ ok: true }>(`/admin/users/${userId}/force-logout`, {}).then((r) => r.data),
+
+    /** Ends a workspace's subscription now. No refund; the workspace keeps working. */
+    cancelSubscription: (organizationId: string) =>
+        apiClient
+            .post<{ cancelled: true }>(`/billing/organizations/${organizationId}/cancel-subscription`, {})
+            .then((r) => r.data),
 };

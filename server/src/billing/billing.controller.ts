@@ -82,4 +82,11 @@ export class BillingController {
     revokeFreePlanGrant(@Param('grantId') grantId: string) {
         return this.billing.revokeFreePlanGrant(grantId);
     }
+
+    /** Collabo team only: cancel a workspace's subscription from the admin pages. */
+    @Post('organizations/:organizationId/cancel-subscription')
+    @SuperAdmin()
+    cancelSubscriptionAsAdmin(@CurrentUser() adminUser: JwtPayload, @Param('organizationId') organizationId: string) {
+        return this.billing.cancelSubscriptionAsAdmin(organizationId, adminUser.sub);
+    }
 }

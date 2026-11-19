@@ -181,3 +181,103 @@ describe('BillingService free months', () => {
         expect(prisma.freePlanGrant.update).toHaveBeenCalledWith({ where: { id: 'grant_1' }, data: { status: 'REVOKED' } });
     });
 });
+
+describe('BillingService.cancelSubscriptionAsAdmin', () => {
+    function build(organization: Record<string, unknown> | null, options: { isRazorpayConfigured?: boolean } = {}) {
+        const prisma = {
+            organization: { findUnique: jest.fn().mockResolvedValue(organization), update: jest.fn().mockResolvedValue(undefined) },
+            planChange: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+        };
+        const razorpay = {
+            isConfigured: jest.fn().mockReturnValue(options.isRazorpayConfigured ?? true),
+            fetchSubscription: jest.fn().mockResolvedValue({ id: 'sub_1', status: 'active' }),
+            cancelSubscription: jest.fn().mockResolvedValue(undefined),
+        };
+        const service = new BillingService(prisma as never, razorpay as never, new ConfigService({}), {} as never);
+        return { service, prisma, razorpay };
+    }
+    const organizationWithLiveSubscription = { externalSubscriptionId: 'sub_1', subscriptionStatus: SubscriptionStatus.ACTIVE };
+
+    it('cancels a live subscription at Razorpay and marks the workspace cancelled', async () => {
+        const { service, prisma, razorpay } = build(organizationWithLiveSubscription);
+
+        await expect(service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).resolves.toEqual({ cancelled: true });
+        expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_1');
+        expect(prisma.organization.update).toHaveBeenCalledWith({ where: { id: 'org_1' }, data: { subscriptionStatus: 'CANCELLED' } });
+    });
+
+    it.each([
+        ['a workspace that never subscribed', { externalSubscriptionId: null, subscriptionStatus: null }],
+        ['a subscription that has already ended', { externalSubscriptionId: 'sub_1', subscriptionStatus: SubscriptionStatus.CANCELLED }],
+    ])('refuses %s', async (_caseName, organization) => {
+        const { service, razorpay } = build(organization);
+
+        await expect(service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).rejects.toThrow('no live subscription');
+        expect(razorpay.cancelSubscription).not.toHaveBeenCalled();
+    });
+
+    it('says so when the workspace does not exist', async () => {
+        const { service } = build(null);
+        await expect(service.cancelSubscriptionAsAdmin('org_missing', 'admin_1')).rejects.toThrow('Workspace not found');
+    });
+
+    it('does not report a cancellation it could not make', async () => {
+        const withRazorpayUnconfigured = build(organizationWithLiveSubscription, { isRazorpayConfigured: false });
+        await expect(withRazorpayUnconfigured.service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).rejects.toThrow('not configured');
+        expect(withRazorpayUnconfigured.prisma.organization.update).not.toHaveBeenCalled();
+
+        const withRazorpayUnreachable = build(organizationWithLiveSubscription);
+        withRazorpayUnreachable.razorpay.fetchSubscription.mockRejectedValue(new Error('timeout'));
+        await expect(withRazorpayUnreachable.service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).rejects.toThrow('could not be cancelled with Razorpay');
+        expect(withRazorpayUnreachable.prisma.organization.update).not.toHaveBeenCalled();
+    });
+
+    it('succeeds when another request cancelled the subscription in the same moment', async () => {
+        const { service, prisma, razorpay } = build(organizationWithLiveSubscription);
+        razorpay.cancelSubscription.mockRejectedValue(new Error('subscription is not cancellable in cancelled status'));
+        razorpay.fetchSubscription
+            .mockResolvedValueOnce({ id: 'sub_1', status: 'active' })
+            .mockResolvedValueOnce({ id: 'sub_1', status: 'cancelled' });
+
+        await expect(service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).resolves.toEqual({ cancelled: true });
+        expect(prisma.organization.update).toHaveBeenCalledWith({ where: { id: 'org_1' }, data: { subscriptionStatus: 'CANCELLED' } });
+    });
+
+    it('still fails when the cancel was refused and the subscription is still live', async () => {
+        const { service, prisma, razorpay } = build(organizationWithLiveSubscription);
+        razorpay.cancelSubscription.mockRejectedValue(new Error('bad gateway'));
+
+        await expect(service.cancelSubscriptionAsAdmin('org_1', 'admin_1')).rejects.toThrow('could not be cancelled with Razorpay');
+        expect(prisma.organization.update).not.toHaveBeenCalled();
+    });
+});
+
+describe('BillingService.handleWebhookEvent, subscription status', () => {
+    function build() {
+        const prisma = {
+            user: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+            organization: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        };
+        const service = new BillingService(prisma as never, {} as never, new ConfigService({}), {} as never);
+        return { service, prisma };
+    }
+    const organizationFilterOf = (prisma: ReturnType<typeof build>['prisma']) =>
+        (prisma.organization.updateMany.mock.calls[0] as [{ where: Record<string, unknown> }])[0].where;
+
+    it('does not let a late payment event bring an ended subscription back to life', async () => {
+        const { service, prisma } = build();
+        await service.handleWebhookEvent('invoice.paid', { invoice: { entity: { subscription_id: 'sub_1', line_items: [] } } } as never);
+
+        expect(organizationFilterOf(prisma)).toEqual({
+            externalSubscriptionId: 'sub_1',
+            OR: [{ subscriptionStatus: null }, { subscriptionStatus: { notIn: ['CANCELLED', 'COMPLETED', 'EXPIRED'] } }],
+        });
+    });
+
+    it('lets a cancellation through whatever the current status is', async () => {
+        const { service, prisma } = build();
+        await service.handleWebhookEvent('subscription.cancelled', { subscription: { entity: { id: 'sub_1', status: 'cancelled', current_end: null } } } as never);
+
+        expect(organizationFilterOf(prisma)).toEqual({ externalSubscriptionId: 'sub_1' });
+    });
+});

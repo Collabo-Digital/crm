@@ -202,7 +202,8 @@ export function BillingTab({ orgId }: { orgId: string }) {
   const sub = summary.subscription;
   const plan = sub ? catalog?.plans.find((p) => p.id === sub.plan) ?? null : null;
   const estimate = summary.estimate;
-  const isInFreeMonths = !!sub?.trialEndsAt && new Date(sub.trialEndsAt).getTime() > Date.now();
+  const hasSubscriptionEnded = !!sub && ["CANCELLED", "COMPLETED", "EXPIRED"].includes(sub.status);
+  const isInFreeMonths = !hasSubscriptionEnded && !!sub?.trialEndsAt && new Date(sub.trialEndsAt).getTime() > Date.now();
 
   const scheduledChange = summary.scheduledPlanChange;
   const scheduledPlanName = catalog?.plans.find((p) => p.id === scheduledChange?.toPlan)?.name;

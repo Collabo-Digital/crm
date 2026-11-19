@@ -4,6 +4,7 @@ import {
     ForbiddenException,
     Injectable,
     Logger,
+    NotFoundException,
     ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -513,7 +514,11 @@ export class BillingService {
         try {
             const sub = await this.razorpay.fetchSubscription(subscriptionId);
             if (!ENDED_SUBSCRIPTION.includes(this.mapRazorpayStatus(sub.status))) {
-                await this.razorpay.cancelSubscription(subscriptionId);
+                await this.razorpay.cancelSubscription(subscriptionId).catch(async (cancelError) => {
+                    // Another request may have cancelled it in the same moment: fail only if it is still live.
+                    const latestSubscription = await this.razorpay.fetchSubscription(subscriptionId);
+                    if (!ENDED_SUBSCRIPTION.includes(this.mapRazorpayStatus(latestSubscription.status))) throw cancelError;
+                });
             }
         } catch (err) {
             this.logger.error(`Cancelling subscription ${subscriptionId} of org ${orgId} failed: ${this.extractRazorpayError(err) ?? JSON.stringify(err)}`);
@@ -525,6 +530,38 @@ export class BillingService {
             where: { id: orgId },
             data: { subscriptionStatus: SubscriptionStatus.CANCELLED },
         });
+    }
+
+    /**
+     * Collabo team only: ends a workspace's subscription now, so it is not
+     * charged again. No refund is made for the days left. The workspace keeps
+     * working: nothing gates access on payment yet.
+     */
+    async cancelSubscriptionAsAdmin(organizationId: string, adminUserId: string): Promise<{ cancelled: true }> {
+        const organization = await this.prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { externalSubscriptionId: true, subscriptionStatus: true },
+        });
+        if (!organization) throw new NotFoundException('Workspace not found.');
+
+        const subscriptionHasEnded = !!organization.subscriptionStatus && ENDED_SUBSCRIPTION.includes(organization.subscriptionStatus);
+        if (!organization.externalSubscriptionId || subscriptionHasEnded) {
+            throw new ConflictException('This workspace has no live subscription to cancel.');
+        }
+        // Without this check the shared cancel below would return quietly, having cancelled nothing.
+        if (!this.razorpay.isConfigured()) {
+            throw new ServiceUnavailableException('Razorpay is not configured on this server, so nothing was cancelled.');
+        }
+
+        try {
+            await this.cancelOrganizationSubscription(organizationId);
+        } catch {
+            // The shared cancel words its error for a workspace being deleted.
+            throw new ServiceUnavailableException('The subscription could not be cancelled with Razorpay just now. Try again in a few minutes.');
+        }
+
+        this.logger.log(`Subscription ${organization.externalSubscriptionId} of org ${organizationId} cancelled by super admin ${adminUserId}`);
+        return { cancelled: true };
     }
 
     /** Idempotent webhook event handler. Safe to call with duplicate events. */
@@ -631,8 +668,15 @@ export class BillingService {
         }
 
         // Post-org-creation: subscription is on the Organization (renewals etc.)
+        const isLiveStatus = !ENDED_SUBSCRIPTION.includes(status);
         const orgResult = await this.prisma.organization.updateMany({
-            where: { externalSubscriptionId: razorpaySubId },
+            where: {
+                externalSubscriptionId: razorpaySubId,
+                // An ended subscription never comes back: a live status for it is a late event.
+                ...(isLiveStatus
+                    ? { OR: [{ subscriptionStatus: null }, { subscriptionStatus: { notIn: ENDED_SUBSCRIPTION } }] }
+                    : {}),
+            },
             data: {
                 subscriptionStatus: status,
                 currentPeriodEnd: periodEnd,
@@ -643,7 +687,7 @@ export class BillingService {
             this.logger.log(`Updated sub ${razorpaySubId} on org → ${status}`);
         } else {
             this.logger.warn(
-                `Sub ${razorpaySubId} not found in DB (user or org)`,
+                `Sub ${razorpaySubId} not updated to ${status}: not in DB (user or org), or already ended`,
             );
         }
     }
