@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { BillingPlan, ChannelPlatform, ChannelStatus, UserRole } from '@prisma/client';
+import { BillingPlan, ChannelPlatform, ChannelStatus, PlanChangeStatus, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { BillingCurrency, periodOf, periodRange, pricingPlan, Usage, usageCharges } from './pricing';
@@ -60,6 +60,10 @@ export class UsageService {
             take: 12,
             select: { id: true, period: true, status: true, currency: true, usage: true, lines: true, subtotal: true, tax: true, total: true, paymentUrl: true, note: true, updatedAt: true },
         });
+        const scheduledPlanChange = await this.prisma.planChange.findFirst({
+            where: { organizationId, status: PlanChangeStatus.SCHEDULED },
+            select: { kind: true, toPlan: true, effectiveAt: true },
+        });
         return {
             period,
             usage,
@@ -79,6 +83,8 @@ export class UsageService {
                 ? usageCharges(pricingPlan(org.billingPlan), currency, usage)
                 : null,
             bills,
+            // "Changes to Basic on 17 Dec"; null when no upgrade or downgrade is waiting.
+            scheduledPlanChange,
         };
     }
 }

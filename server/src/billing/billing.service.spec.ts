@@ -52,6 +52,7 @@ describe('BillingService.cancelOrganizationSubscription', () => {
     function build(org: Record<string, unknown> | null, remoteStatus = 'active') {
         const prisma = {
             organization: { findUnique: jest.fn().mockResolvedValue(org), update: jest.fn().mockResolvedValue(undefined) },
+            planChange: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
         };
         const razorpay = {
             isConfigured: jest.fn().mockReturnValue(true),

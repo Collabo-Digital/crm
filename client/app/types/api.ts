@@ -175,6 +175,37 @@ export interface BillingUsageSummary {
   /** What this month would add on the plan, in the subscription's currency; null without a usage-priced subscription. */
   estimate: UsageCharges | null;
   bills: UsageBill[];
+  /** An upgrade or downgrade that starts at the next renewal; null when none is waiting. */
+  scheduledPlanChange: ScheduledPlanChange | null;
+}
+
+/** KEEP: stay on the current plan after a downgrade was scheduled. */
+export type PlanChangeKind = "UPGRADE" | "DOWNGRADE" | "KEEP";
+
+export interface ScheduledPlanChange {
+  kind: PlanChangeKind;
+  toPlan: BillingPlan;
+  /** The renewal date the new plan starts on. */
+  effectiveAt: string;
+}
+
+/** Response from GET /billing/plan-change/preview: what a change costs and when it starts. */
+export interface PlanChangePreview {
+  kind: PlanChangeKind;
+  fromPlan: BillingPlan;
+  toPlan: BillingPlan;
+  currency: BillingCurrency;
+  /** Charged today, in the smallest unit: the upgrade difference for the days left. */
+  amountDue: number;
+  effectiveAt: string;
+  /** Downgrades only: what this month's usage would cost over the smaller plan. */
+  overageOnNewPlan: UsageCharges | null;
+}
+
+/** Response from POST /billing/plan-change: what the client needs to open Razorpay Checkout. */
+export interface StartPlanChangeResponse {
+  subscriptionId: string;
+  razorpayKeyId: string;
 }
 
 /** Response from POST /billing/onboarding-checkout. */

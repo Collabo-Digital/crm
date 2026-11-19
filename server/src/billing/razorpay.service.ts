@@ -117,6 +117,10 @@ export class RazorpayService implements OnModuleInit {
         totalCount?: number;
         /** Free months: the first charge is made on this date; until then the subscription is only authorised. */
         startAt?: Date;
+        /** The checkout must be completed by then, or Razorpay expires the subscription. */
+        expireBy?: Date;
+        /** One-time charges taken with the authorisation payment, in the smallest unit. */
+        addons?: Array<{ name: string; amount: number; currency: string }>;
         notes?: Record<string, string>;
         /** Pre-fills the email field in Razorpay's hosted checkout modal. */
         notifyEmail?: string;
@@ -136,6 +140,8 @@ export class RazorpayService implements OnModuleInit {
                 // not expiry, so this is effectively "no end".
                 total_count: input.totalCount ?? 120,
                 ...(input.startAt ? { start_at: Math.floor(input.startAt.getTime() / 1000) } : {}),
+                ...(input.expireBy ? { expire_by: Math.floor(input.expireBy.getTime() / 1000) } : {}),
+                ...(input.addons?.length ? { addons: input.addons.map((item) => ({ item })) } : {}),
                 notes: input.notes,
                 ...(Object.keys(notifyInfo).length > 0
                     ? { notify_info: notifyInfo }
@@ -146,6 +152,12 @@ export class RazorpayService implements OnModuleInit {
 
     async fetchSubscription(id: string): Promise<RazorpaySubscription> {
         return this.rest('GET', `/v1/subscriptions/${encodeURIComponent(id)}`);
+    }
+
+    /** A plan's price for one period, in the smallest unit, as Razorpay charges it. */
+    async fetchPlanAmount(planId: string): Promise<number> {
+        const plan = await this.rest<{ item: { amount: number } }>('GET', `/v1/plans/${encodeURIComponent(planId)}`);
+        return plan.item.amount;
     }
 
     /** One charge on the subscription's next invoice. Razorpay takes these only on card subscriptions. */
@@ -218,11 +230,12 @@ export class RazorpayService implements OnModuleInit {
         return json as T;
     }
 
-    async cancelSubscription(id: string): Promise<void> {
+    /** Ends a subscription now, or at the end of the month already paid for. */
+    async cancelSubscription(id: string, atEndOfPaidPeriod = false): Promise<void> {
         const client = this.requireClient();
         await this.withTimeout(
             'cancelSubscription',
-            client.subscriptions.cancel(id, false) as unknown as Promise<unknown>,
+            client.subscriptions.cancel(id, atEndOfPaidPeriod) as unknown as Promise<unknown>,
         );
     }
 

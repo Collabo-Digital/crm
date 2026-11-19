@@ -15,6 +15,7 @@ describe('UsageBillingService', () => {
     let prisma: {
         organization: { findMany: jest.Mock; findUniqueOrThrow: jest.Mock };
         usageBill: { create: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock };
+        planChange: { findMany: jest.Mock };
     };
     let razorpay: Record<string, jest.Mock>;
     let usage: { usage: jest.Mock };
@@ -34,6 +35,7 @@ describe('UsageBillingService', () => {
                     members: [{ user: { email: 'owner@acme.test' } }],
                 }),
             },
+            planChange: { findMany: jest.fn().mockResolvedValue([]) },
             usageBill: {
                 create: jest.fn().mockResolvedValue(newBill),
                 updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -70,6 +72,15 @@ describe('UsageBillingService', () => {
         expect(finalUpdate()).toEqual({ status: UsageBillStatus.ADDED, externalId: 'ao_1', note: null });
         // The priced usage is saved before Razorpay is called.
         expect(prisma.usageBill.update.mock.calls[0][0].data).toMatchObject({ plan: 'BASIC', currency: 'INR', subtotal: 308_080, tax: 55_454, total: 363_534 });
+    });
+
+    it('bills a month that had two plans with the larger plan, whichever the subscription is on now', async () => {
+        subscription({});
+        prisma.planChange.findMany.mockResolvedValue([{ fromPlan: 'GROWTH', toPlan: 'BASIC' }]);
+        await service.tick(NOW);
+
+        const [firstUpdate] = prisma.usageBill.update.mock.calls[0] as [{ data: { plan: string } }];
+        expect(firstUpdate.data.plan).toBe('GROWTH');
     });
 
     it('emails a payment link when the subscription is paid by UPI', async () => {

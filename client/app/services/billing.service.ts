@@ -1,12 +1,16 @@
 import { apiClient } from "~/lib/api-client";
 import type {
   BillingConfigResponse,
+  BillingPlan,
   BillingPlansResponse,
   BillingUsageSummary,
   OnboardingPlanResponse,
   PendingStatusResponse,
+  PlanChangePreview,
+  ScheduledPlanChange,
   StartOnboardingCheckoutRequest,
   StartOnboardingCheckoutResponse,
+  StartPlanChangeResponse,
 } from "~/types/api";
 import type { RazorpayPaymentResponse } from "~/types/razorpay";
 
@@ -49,6 +53,24 @@ export const billingService = {
   verifyOnboardingCheckout: (payment: RazorpayPaymentResponse) =>
     apiClient
       .post<PendingStatusResponse>("/billing/onboarding-checkout/verify", payment)
+      .then((response) => response.data),
+
+  /** What an upgrade or downgrade would cost and when it would start. Fails with the reason when it isn't allowed. */
+  previewPlanChange: (plan: BillingPlan) =>
+    apiClient
+      .get<PlanChangePreview>("/billing/plan-change/preview", { params: { plan } })
+      .then((response) => response.data),
+
+  /** Create the replacement subscription for a plan change. */
+  startPlanChange: (plan: BillingPlan) =>
+    apiClient
+      .post<StartPlanChangeResponse>("/billing/plan-change", { plan })
+      .then((response) => response.data),
+
+  /** Confirm a plan change with the signed result Razorpay handed the browser. */
+  verifyPlanChange: (payment: RazorpayPaymentResponse) =>
+    apiClient
+      .post<ScheduledPlanChange>("/billing/plan-change/verify", payment)
       .then((response) => response.data),
 
   /** The plans and their prices, in rupees and dollars. */

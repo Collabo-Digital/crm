@@ -397,6 +397,7 @@ model Organization {
   googleSheets           GoogleSheet[]
   usageMonths            UsageMonth[]
   usageBills             UsageBill[]
+  planChanges            PlanChange[]
   channelMedia           ChannelMedia[]
   conversations          Conversation[]
   contactDailyStats      ContactDailyStat[]
@@ -4072,6 +4073,49 @@ model UsageMonth {
 
   @@id([organizationId, period])
   @@map("usage_months")
+}
+
+enum PlanChangeKind {
+  UPGRADE
+  DOWNGRADE
+  /// Stay on the current plan after a downgrade was scheduled.
+  KEEP
+}
+
+enum PlanChangeStatus {
+  /// Checkout created, not yet authorised.
+  PENDING
+  /// Authorised: the replacement subscription takes over at effectiveAt.
+  SCHEDULED
+  APPLIED
+  CANCELLED
+}
+
+/// One upgrade or downgrade, from its checkout to the day it takes over. The
+/// database allows one PENDING and one SCHEDULED row per workspace (partial
+/// unique indexes in the migration).
+model PlanChange {
+  id                     String           @id @default(cuid())
+  organizationId         String           @map("organization_id")
+  userId                 String           @map("user_id")
+  kind                   PlanChangeKind
+  status                 PlanChangeStatus @default(PENDING)
+  fromPlan               BillingPlan      @map("from_plan")
+  toPlan                 BillingPlan      @map("to_plan")
+  /// The replacement subscription, which starts at effectiveAt.
+  subscriptionId         String           @unique @map("subscription_id")
+  /// The subscription it replaces, set to end at effectiveAt.
+  previousSubscriptionId String           @map("previous_subscription_id")
+  effectiveAt            DateTime         @map("effective_at")
+  /// The upgrade difference taken at checkout, in paise.
+  amountCharged          Int              @default(0) @map("amount_charged")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@map("plan_changes")
 }
 
 enum FreePlanGrantStatus {

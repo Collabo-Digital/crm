@@ -11,6 +11,7 @@ import type { Request } from 'express';
 
 import { Public } from '../../auth/decorators/public.decorator';
 import { BillingService } from '../billing.service';
+import { PlanChangeService } from '../plan-change.service';
 import { RazorpayService } from '../razorpay.service';
 
 /**
@@ -27,6 +28,7 @@ export class RazorpayWebhookController {
     constructor(
         private readonly razorpay: RazorpayService,
         private readonly billing: BillingService,
+        private readonly planChanges: PlanChangeService,
     ) { }
 
     @Public()
@@ -62,6 +64,14 @@ export class RazorpayWebhookController {
             this.logger.error(`Webhook ${body.event} processing failed`, err);
             // Still return 200 — idempotent retry would re-fail anyway.
             // Logged + alertable in monitoring.
+        }
+
+        // A plan change waits on events of its two subscriptions; it has its own timed check as well.
+        const subscriptionId = (body.payload as { subscription?: { entity?: { id?: string } } } | null)?.subscription?.entity?.id;
+        if (subscriptionId) {
+            await this.planChanges
+                .onSubscriptionEvent(subscriptionId)
+                .catch((err) => this.logger.error(`Plan change for ${subscriptionId} failed`, err));
         }
 
         return { received: true };

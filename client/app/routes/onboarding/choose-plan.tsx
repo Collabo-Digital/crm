@@ -11,14 +11,13 @@ import { billingKeys, useBillingPlans, useOnboardingPlan } from "~/hooks/use-bil
 import { useStartOnboardingCheckoutMutation } from "~/hooks/use-billing-mutations";
 import { useOnboardingWizard } from "~/hooks/use-onboarding";
 import { formatDate } from "~/lib/format-date";
-import { loadScript } from "~/lib/load-script";
+import { loadScript, RAZORPAY_CHECKOUT_SCRIPT_URL } from "~/lib/load-script";
 import { signOut } from "~/lib/sign-out";
 import { billingService } from "~/services/billing.service";
 import { useAuthStore } from "~/stores/auth.store";
 import type { BillingCurrency, BillingPlan, PendingStatusResponse } from "~/types/api";
 import type { RazorpayPaymentResponse } from "~/types/razorpay";
 
-const RAZORPAY_SCRIPT_URL = "https://checkout.razorpay.com/v1/checkout.js";
 const WELCOME_PATH = "/onboarding/welcome";
 /** Razorpay can take a few seconds to mark a subscription paid after checkout closes. */
 const VERIFY_ATTEMPTS = 10;
@@ -63,7 +62,7 @@ export default function ChoosePlanPage() {
 
   useEffect(() => {
     isMounted.current = true;
-    loadScript(RAZORPAY_SCRIPT_URL)
+    loadScript(RAZORPAY_CHECKOUT_SCRIPT_URL)
       .then(() => setIsCheckoutScriptReady(true))
       .catch(() => toast.error("The payment window could not be loaded. Refresh to try again."));
     return () => {
@@ -75,6 +74,8 @@ export default function ChoosePlanPage() {
   const planToSubscribeName = catalog?.plans.find((plan) => plan.id === planToSubscribe)?.name ?? "";
   const canBuyInCurrency = !!planToSubscribe && (catalog?.checkout[planToSubscribe] ?? []).includes(currency);
   const firstChargeDate = freePlan ? formatDate(freePlan.firstChargeAt) : null;
+  // Rupees only for now: the switch appears once a plan can be bought in dollars.
+  const offersDollars = Object.values(catalog?.checkout ?? {}).some((currencies) => currencies?.includes("USD"));
 
   function handleCurrencyChange(nextCurrency: BillingCurrency) {
     setCurrency(nextCurrency);
@@ -213,9 +214,11 @@ export default function ChoosePlanPage() {
         </p>
       )}
 
-      <div className="flex justify-end">
-        <CurrencyToggle value={currency} onChange={handleCurrencyChange} />
-      </div>
+      {offersDollars && (
+        <div className="flex justify-end">
+          <CurrencyToggle value={currency} onChange={handleCurrencyChange} />
+        </div>
+      )}
 
       {catalog ? (
         freePlan ? (

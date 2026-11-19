@@ -11,6 +11,7 @@ import {
     BillingInterval,
     BillingPlan,
     FreePlanGrantStatus,
+    PlanChangeStatus,
     Prisma,
     SubscriptionStatus,
 } from '@prisma/client';
@@ -487,6 +488,18 @@ export class BillingService {
      * subscription; the owner can try again.
      */
     async cancelOrganizationSubscription(orgId: string): Promise<void> {
+        // A plan change in progress has a replacement subscription waiting to
+        // start: it must not outlive the workspace. It has never charged.
+        const openPlanChanges = await this.prisma.planChange.findMany({
+            where: { organizationId: orgId, status: { in: [PlanChangeStatus.PENDING, PlanChangeStatus.SCHEDULED] } },
+        });
+        for (const planChange of openPlanChanges) {
+            await this.razorpay.cancelSubscription(planChange.subscriptionId).catch((err) =>
+                this.logger.warn(`Replacement ${planChange.subscriptionId} of org ${orgId} not cancelled: ${this.extractRazorpayError(err) ?? err}`),
+            );
+            await this.prisma.planChange.update({ where: { id: planChange.id }, data: { status: PlanChangeStatus.CANCELLED } });
+        }
+
         const org = await this.prisma.organization.findUnique({
             where: { id: orgId },
             select: { externalSubscriptionId: true, subscriptionStatus: true },
