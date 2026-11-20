@@ -330,6 +330,8 @@ model Organization {
   currentPeriodEnd       DateTime?           @map("current_period_end")
   /// Free months: Razorpay's first charge is on this date, and no usage is billed before it.
   trialEndsAt            DateTime?           @map("trial_ends_at")
+  /// This workspace's exceptions to what its plan allows (billing/entitlements.ts). Null: none.
+  entitlementOverrides   Json?               @map("entitlement_overrides") @db.JsonB
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
   lowStockThreshold      Int                 @default(10) @map("low_stock_threshold")

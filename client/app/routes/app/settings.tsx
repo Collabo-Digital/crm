@@ -26,6 +26,7 @@ import { cn } from "~/lib/utils";
 import { useAuthStore } from "~/stores/auth.store";
 import { useThemeStore } from "~/stores/theme.store";
 import { useCurrentOrg, useOrgMembers, useOrgInvites } from "~/hooks/use-org-queries";
+import { useEntitlements } from "~/hooks/use-billing";
 import {
   useUpdateOrganizationMutation,
   useDeleteOrganizationMutation,
@@ -159,7 +160,10 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: "VENDOR", label: "Vendor" },
 ];
 
-const OWNER_ADMIN_ONLY = "Only the workspace owner and admins can change these settings.";
+/** Roles that hold a seat on the plan. Same list as the server's BILLED_ROLES. */
+const SEAT_ROLES: UserRole[] = ["OWNER", "ADMIN", "MANAGER", "AGENT"];
+
+const OWNER_ADMIN_ONLY ="Only the workspace owner and admins can change these settings.";
 
 const AVATAR_COLORS = [
   "bg-brand text-brand-foreground",
@@ -270,7 +274,13 @@ function InviteForm({ orgId, onDone }: { orgId: string; onDone: () => void }) {
   const needsVendor = role === "VENDOR";
   const needsSections = isSectionScopedRole(role);
 
-  const canSend = !!email.trim() && (!needsVendor || !!vendorScope);
+  const { data: entitlements } = useEntitlements(orgId);
+  const maxTeamMembers = entitlements?.limits.teamMembers ?? null;
+  const isTeamFull = maxTeamMembers !== null && (entitlements?.used.teamMembers ?? 0) >= maxTeamMembers;
+  // Viewers and vendors hold no seat, so they can still be invited.
+  const isBlockedByPlan = isTeamFull && SEAT_ROLES.includes(role);
+
+  const canSend = !!email.trim() && (!needsVendor || !!vendorScope) && !isBlockedByPlan;
 
   function handleSendInvite() {
     if (!canSend) return;
@@ -317,6 +327,19 @@ function InviteForm({ orgId, onDone }: { orgId: string; onDone: () => void }) {
           <X />
         </Button>
       </div>
+
+      {maxTeamMembers !== null && (
+        <p className="text-caption text-muted-foreground">
+          {entitlements?.used.teamMembers} of {maxTeamMembers} team seats used, counting open invitations. Viewers and vendors don't take a seat.
+          {isBlockedByPlan && (
+            <>
+              {" "}
+              <Link to="/settings/billing" className="font-medium text-foreground underline">Upgrade your plan</Link>, or remove a member or
+              invitation first.
+            </>
+          )}
+        </p>
+      )}
 
       {needsVendor && <VendorPicker value={vendorScope} onChange={setVendorScope} />}
 

@@ -179,6 +179,14 @@ export interface BillingUsageSummary {
   scheduledPlanChange: ScheduledPlanChange | null;
 }
 
+/** Response from GET /billing/entitlements: what the workspace's plan allows, and how much is used. A null limit is unlimited. */
+export interface Entitlements {
+  plan: BillingPlan;
+  features: Record<string, boolean>;
+  limits: { teamMembers: number | null };
+  used: { teamMembers: number };
+}
+
 /** KEEP: stay on the current plan after a downgrade was scheduled. */
 export type PlanChangeKind = "UPGRADE" | "DOWNGRADE" | "KEEP";
 

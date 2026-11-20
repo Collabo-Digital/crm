@@ -32,7 +32,7 @@ describe('InvitesService — invitation email limits', () => {
     };
     const email = { sendTeamInvite: jest.fn(() => Promise.resolve()) };
     const users = { findIdByEmail: jest.fn(() => Promise.resolve(null)) };
-    const service = new InvitesService(prisma as never, email as never, users as never, redis);
+    const service = new InvitesService(prisma as never, email as never, users as never, redis, { assertSeatAvailable: jest.fn() } as never);
     return { service, prisma, email, client };
   }
 
@@ -53,7 +53,7 @@ describe('InvitesService — invitation email limits', () => {
   it('refuses a resend moments after the invitation went out, without re-issuing its link', async () => {
     const { service, prisma, email } = await build();
     await service.send('org', 'u-owner', invite('priya@mail.test'));
-    prisma.teamInvite.findFirst.mockResolvedValue({ id: 'inv', email: 'priya@mail.test', status: InviteStatus.PENDING, organization: { name: 'Shop' } });
+    prisma.teamInvite.findFirst.mockResolvedValue({ id: 'inv', email: 'priya@mail.test', status: InviteStatus.PENDING, expiresAt: new Date(Date.now() + 86_400_000), organization: { name: 'Shop' } });
 
     await expect(service.resend('org', 'inv', 'u-owner').catch(status)).resolves.toBe(HttpStatus.TOO_MANY_REQUESTS);
 

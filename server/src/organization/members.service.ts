@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { extractGrants, sectionGrants, SECTION_SCOPED_ROLES } from '../auth/permissions';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { BILLED_ROLES } from '../billing/usage.service';
 import { ChannelService } from '../channel/channel.service';
 import { InboxEventsService } from '../messaging/inbox-events.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +20,7 @@ export class MembersService {
         private readonly redis: RedisService,
         private readonly inboxEvents: InboxEventsService,
         private readonly channels: ChannelService,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     // ─── LIST MEMBERS ───
@@ -85,6 +88,11 @@ export class MembersService {
             throw new BadRequestException('Influencers can only join through an influencer invitation.');
         }
         const scope = role === UserRole.VENDOR ? await resolveVendorScope(this.prisma, orgId, vendorScope) : null;
+        // A viewer, vendor or influencer holds no seat on the plan; moving one
+        // into the team takes one.
+        if (BILLED_ROLES.includes(role) && !BILLED_ROLES.includes(member.role)) {
+            await this.entitlements.assertSeatAvailable(orgId);
+        }
 
         const updated = await this.prisma.organizationMember.update({
             where: { id: memberId },

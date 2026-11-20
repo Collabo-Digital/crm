@@ -4,6 +4,7 @@ import type {
   BillingPlan,
   BillingPlansResponse,
   BillingUsageSummary,
+  Entitlements,
   OnboardingPlanResponse,
   PendingStatusResponse,
   PlanChangePreview,
@@ -83,5 +84,11 @@ export const billingService = {
   getUsage: () =>
     apiClient
       .get<BillingUsageSummary>("/billing/usage")
+      .then((response) => response.data),
+
+  /** What the workspace's plan allows, with the team seats in use. */
+  getEntitlements: () =>
+    apiClient
+      .get<Entitlements>("/billing/entitlements")
       .then((response) => response.data),
 };

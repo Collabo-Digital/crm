@@ -1,12 +1,14 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { NoOrgRequired } from '../auth/decorators/no-org-required.decorator';
 import { SuperAdmin } from '../auth/decorators/super-admin.decorator';
 import { BillingService } from './billing.service';
+import { EntitlementsService } from './entitlements.service';
 import { RazorpayService } from './razorpay.service';
 import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
+import { SetEntitlementOverridesDto } from './dto/set-entitlement-overrides.dto';
 import { StartOnboardingCheckoutDto } from './dto/start-onboarding-checkout.dto';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 
@@ -18,6 +20,7 @@ export class BillingController {
     constructor(
         private readonly billing: BillingService,
         private readonly razorpay: RazorpayService,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     /** Client fetches this once before mounting Razorpay Checkout.js. */
@@ -88,5 +91,12 @@ export class BillingController {
     @SuperAdmin()
     cancelSubscriptionAsAdmin(@CurrentUser() adminUser: JwtPayload, @Param('organizationId') organizationId: string) {
         return this.billing.cancelSubscriptionAsAdmin(organizationId, adminUser.sub);
+    }
+
+    /** Collabo team only: one workspace's exceptions to its plan. Send null to clear them. */
+    @Put('organizations/:organizationId/entitlement-overrides')
+    @SuperAdmin()
+    setEntitlementOverrides(@Param('organizationId') organizationId: string, @Body() dto: SetEntitlementOverridesDto) {
+        return this.entitlements.setOverrides(organizationId, dto.overrides ?? null);
     }
 }

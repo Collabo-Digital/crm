@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BillingCurrency, periodOf, periodRange, pricingPlan, Usage, usageCharges } from './pricing';
 
 /** Team members on the bill: people who work in Collabo. Viewers, vendors and influencers are free. */
-const BILLED_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT];
+export const BILLED_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT];
 
 @Injectable()
 export class UsageService {

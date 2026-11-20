@@ -6,6 +6,8 @@ import { BillingController } from './billing.controller';
 import { BillingService } from './billing.service';
 import { BillingReconciler } from './billing.reconciler';
 import { BillingUsageController } from './billing-usage.controller';
+import { EntitlementsController } from './entitlements.controller';
+import { EntitlementsService } from './entitlements.service';
 import { PlanChangeController } from './plan-change.controller';
 import { PlanChangeService } from './plan-change.service';
 import { RazorpayService } from './razorpay.service';
@@ -16,8 +18,8 @@ import { RazorpayWebhookController } from './webhooks/razorpay-webhook.controlle
 
 @Module({
     imports: [ConfigModule, PrismaModule],
-    controllers: [BillingController, BillingUsageController, RazorpayWebhookController, PlanChangeController],
-    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService, PlanChangeService],
-    exports: [BillingService, UsageMeter],
+    controllers: [BillingController, BillingUsageController, RazorpayWebhookController, PlanChangeController, EntitlementsController],
+    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService, PlanChangeService, EntitlementsService],
+    exports: [BillingService, UsageMeter, EntitlementsService],
 })
 export class BillingModule { }
