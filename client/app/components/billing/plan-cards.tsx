@@ -35,9 +35,11 @@ export function planFeatures(plan: PricingPlan, currency: BillingCurrency): stri
     conversations.included === null || !conversations.fee
       ? "No conversation fee"
       : `${n(conversations.included)} conversations a month, then ${fee(conversations.fee)} each`,
-    members.included === null || !members.fee
+    members.included === null
       ? "Unlimited team members"
-      : `${n(members.included)} team members, then ${fee(members.fee)} a month each`,
+      : members.fee
+        ? `${n(members.included)} team members, then ${fee(members.fee)} a month each`
+        : `Up to ${n(members.included)} team members`,
     callingMinutes.fee && callingMinutes.included !== null
       ? `${n(callingMinutes.included)} WhatsApp calling minutes, then ${fee(callingMinutes.fee)} a minute`
       : `${n(callingMinutes.included ?? 0)}+ WhatsApp calling minutes`,

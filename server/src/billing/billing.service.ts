@@ -483,6 +483,39 @@ export class BillingService {
     }
 
     /**
+     * Settings → Billing, for a workspace that has no subscription (made before
+     * the paywall, or its subscription ended): puts the subscription its owner
+     * just paid for on it. The checkout is the onboarding one, so the paid
+     * subscription is waiting on the user until this call.
+     */
+    async subscribeWorkspace(userId: string, organizationId: string): Promise<{ plan: BillingPlan }> {
+        const [owner, organization] = await Promise.all([
+            this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { pendingSubscriptionStatus: true } }),
+            this.prisma.organization.findUnique({
+                where: { id: organizationId },
+                select: { externalSubscriptionId: true, subscriptionStatus: true },
+            }),
+        ]);
+        if (!organization) throw new NotFoundException('Workspace not found.');
+
+        const subscriptionHasEnded = !!organization.subscriptionStatus && ENDED_SUBSCRIPTION.includes(organization.subscriptionStatus);
+        if (organization.externalSubscriptionId && !subscriptionHasEnded) {
+            throw new ConflictException('This workspace already has a subscription.');
+        }
+        const checkoutStatus = owner.pendingSubscriptionStatus;
+        if (!checkoutStatus || !PAID_SUBSCRIPTION_STATUSES.includes(checkoutStatus)) {
+            throw new ConflictException('Your payment is still being confirmed. This page will update shortly.');
+        }
+
+        const subscribedWorkspace = await this.prisma.$transaction(async (tx) => {
+            await this.applyPendingSubscriptionToOrg(tx, userId, organizationId);
+            return tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { billingPlan: true } });
+        });
+        this.logger.log(`Org ${organizationId} subscribed to ${subscribedWorkspace.billingPlan} by its owner ${userId}`);
+        return { plan: subscribedWorkspace.billingPlan };
+    }
+
+    /**
      * End the Razorpay subscription of a workspace that is being deleted, so it
      * is not charged again. Throws when Razorpay cannot be asked, so the
      * deletion stops instead of leaving a deleted workspace on a live

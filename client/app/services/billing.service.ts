@@ -56,16 +56,25 @@ export const billingService = {
       .post<PendingStatusResponse>("/billing/onboarding-checkout/verify", payment)
       .then((response) => response.data),
 
+  /**
+   * Settings → Billing: put the subscription the owner just paid for on their
+   * workspace. `keepMemberIds`: who keeps a seat when the team is larger than the plan.
+   */
+  subscribeWorkspace: (keepMemberIds?: string[]) =>
+    apiClient
+      .post<{ plan: BillingPlan }>("/billing/workspace-subscription", { keepMemberIds })
+      .then((response) => response.data),
+
   /** What an upgrade or downgrade would cost and when it would start. Fails with the reason when it isn't allowed. */
   previewPlanChange: (plan: BillingPlan) =>
     apiClient
       .get<PlanChangePreview>("/billing/plan-change/preview", { params: { plan } })
       .then((response) => response.data),
 
-  /** Create the replacement subscription for a plan change. */
-  startPlanChange: (plan: BillingPlan) =>
+  /** Create the replacement subscription for a plan change. `keepMemberIds`: who keeps a seat when the team is larger than the new plan. */
+  startPlanChange: (plan: BillingPlan, keepMemberIds?: string[]) =>
     apiClient
-      .post<StartPlanChangeResponse>("/billing/plan-change", { plan })
+      .post<StartPlanChangeResponse>("/billing/plan-change", { plan, keepMemberIds })
       .then((response) => response.data),
 
   /** Confirm a plan change with the signed result Razorpay handed the browser. */

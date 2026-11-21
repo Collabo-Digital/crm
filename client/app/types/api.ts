@@ -208,6 +208,8 @@ export interface PlanChangePreview {
   effectiveAt: string;
   /** Downgrades only: what this month's usage would cost over the smaller plan. */
   overageOnNewPlan: UsageCharges | null;
+  /** Downgrades only: the smaller plan's team size (null: unlimited) and the seats in use, counting open invitations. */
+  seatsOnNewPlan: { max: number | null; used: number } | null;
 }
 
 /** Response from POST /billing/plan-change: what the client needs to open Razorpay Checkout. */

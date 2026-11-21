@@ -1,8 +1,10 @@
 import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 
-import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import type { JwtPayload, SessionPayload } from '../auth/interfaces/jwt-payload.interface';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { NoOrgRequired } from '../auth/decorators/no-org-required.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { SuperAdmin } from '../auth/decorators/super-admin.decorator';
 import { BillingService } from './billing.service';
 import { EntitlementsService } from './entitlements.service';
@@ -10,6 +12,7 @@ import { RazorpayService } from './razorpay.service';
 import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
 import { SetEntitlementOverridesDto } from './dto/set-entitlement-overrides.dto';
 import { StartOnboardingCheckoutDto } from './dto/start-onboarding-checkout.dto';
+import { SubscribeWorkspaceDto } from './dto/subscribe-workspace.dto';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 
 // JWT is enforced globally by JwtAuthGuard (see app.module.ts).
@@ -59,6 +62,19 @@ export class BillingController {
     @Post('onboarding-checkout/verify')
     verifyOnboardingCheckout(@CurrentUser() user: JwtPayload, @Body() dto: VerifyOnboardingCheckoutDto) {
         return this.billing.verifyOnboardingCheckout(user.sub, dto);
+    }
+
+    /**
+     * Settings → Billing: a workspace without a subscription gets the one its
+     * owner just paid for. A team larger than the plan is brought down to it:
+     * nobody is billed for the extra members, they become viewers.
+     */
+    @Post('workspace-subscription')
+    @Roles(UserRole.OWNER)
+    async subscribeWorkspace(@CurrentUser() owner: SessionPayload, @Body() dto: SubscribeWorkspaceDto) {
+        const newSubscription = await this.billing.subscribeWorkspace(owner.sub, owner.orgId!);
+        await this.entitlements.fitTeamToPlan(owner.orgId!, newSubscription.plan, dto.keepMemberIds);
+        return newSubscription;
     }
 
     /** The free months waiting for this user, if the Collabo team granted any. */

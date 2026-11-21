@@ -27,6 +27,7 @@ import { useAuthStore } from "~/stores/auth.store";
 import { useThemeStore } from "~/stores/theme.store";
 import { useCurrentOrg, useOrgMembers, useOrgInvites } from "~/hooks/use-org-queries";
 import { useEntitlements } from "~/hooks/use-billing";
+import { SEAT_ROLES } from "~/components/app/settings/keep-seats-dialog";
 import {
   useUpdateOrganizationMutation,
   useDeleteOrganizationMutation,
@@ -159,9 +160,6 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: "VIEWER", label: "Viewer" },
   { value: "VENDOR", label: "Vendor" },
 ];
-
-/** Roles that hold a seat on the plan. Same list as the server's BILLED_ROLES. */
-const SEAT_ROLES: UserRole[] = ["OWNER", "ADMIN", "MANAGER", "AGENT"];
 
 const OWNER_ADMIN_ONLY ="Only the workspace owner and admins can change these settings.";
 

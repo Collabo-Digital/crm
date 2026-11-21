@@ -60,8 +60,12 @@ describe('PlanChangeService', () => {
         };
         const usage = { usage: jest.fn().mockResolvedValue({ conversations: 0, callingMinutes: 0, members: 8, instagramAccounts: 0 }) };
         const config = new ConfigService({ billing: { plans: { BASIC: { INR: 'plan_basic' }, GROWTH: { INR: 'plan_growth' } } } });
-        const service = new PlanChangeService(prisma as never, razorpay as never, config, usage as never);
-        return { service, prisma, razorpay };
+        const entitlements = {
+            seatsOnPlan: jest.fn().mockResolvedValue({ max: 5, used: 8 }),
+            fitTeamToPlan: jest.fn().mockResolvedValue(undefined),
+        };
+        const service = new PlanChangeService(prisma as never, razorpay as never, config, usage as never, entitlements as never);
+        return { service, prisma, razorpay, entitlements };
     }
 
     const checkoutResult = { razorpay_payment_id: 'pay_1', razorpay_subscription_id: 'sub_replacement', razorpay_signature: 'a'.repeat(64) };
@@ -92,14 +96,21 @@ describe('PlanChangeService', () => {
             expect(quote.effectiveAt).toEqual(new Date(PERIOD_END * 1000));
         });
 
-        it('charges nothing for a downgrade and shows what going over the smaller plan costs', async () => {
+        it('charges nothing for a downgrade, and says when the team is larger than the smaller plan', async () => {
             const { service } = build({ organization: { billingPlan: BillingPlan.GROWTH } });
             const quote = await service.preview('org_1', BillingPlan.BASIC);
 
             expect(quote.kind).toBe(PlanChangeKind.DOWNGRADE);
             expect(quote.amountDue).toBe(0);
-            // 8 members on Basic, which includes 5.
-            expect(quote.overageOnNewPlan?.lines).toEqual([expect.objectContaining({ key: 'members', quantity: 3 })]);
+            // 8 members on Basic, which allows 5: nobody is billed for the 3, the owner chooses who keeps a seat.
+            expect(quote.overageOnNewPlan?.lines).toEqual([]);
+            expect(quote.seatsOnNewPlan).toEqual({ max: 5, used: 8 });
+        });
+
+        it('does not look at the team for an upgrade', async () => {
+            const { service, entitlements } = build();
+            expect((await service.preview('org_1', BillingPlan.GROWTH)).seatsOnNewPlan).toBeNull();
+            expect(entitlements.seatsOnPlan).not.toHaveBeenCalled();
         });
 
         it('lets a waiting downgrade be undone by keeping the current plan', async () => {
@@ -137,6 +148,23 @@ describe('PlanChangeService', () => {
                 data: expect.objectContaining({ subscriptionId: 'sub_replacement', previousSubscriptionId: 'sub_current', kind: 'UPGRADE', amountCharged: 590_000 }) as unknown,
             });
             expect(checkout.subscriptionId).toBe('sub_replacement');
+        });
+
+        it('stores who keeps a seat with a downgrade', async () => {
+            const { service, prisma } = build({ organization: { billingPlan: BillingPlan.GROWTH } });
+            await service.start('org_1', 'u_1', BillingPlan.BASIC, ['member_1', 'member_2']);
+
+            expect(prisma.planChange.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ kind: 'DOWNGRADE', keepMemberIds: ['member_1', 'member_2'] }) as unknown,
+            });
+        });
+
+        it('refuses a choice of more people than the smaller plan allows', async () => {
+            const { service, razorpay } = build({ organization: { billingPlan: BillingPlan.GROWTH } });
+            const sixMemberIds = ['member_1', 'member_2', 'member_3', 'member_4', 'member_5', 'member_6'];
+
+            await expect(service.start('org_1', 'u_1', BillingPlan.BASIC, sixMemberIds)).rejects.toThrow('The Basic plan allows 5 team members');
+            expect(razorpay.createSubscription).not.toHaveBeenCalled();
         });
     });
 
@@ -204,6 +232,40 @@ describe('PlanChangeService', () => {
                 data: { externalSubscriptionId: 'sub_replacement', billingPlan: 'GROWTH', subscriptionStatus: 'ACTIVE', currentPeriodEnd: new Date((PERIOD_END + 30 * 86_400) * 1000) },
             });
             expect(prisma.planChange.update).toHaveBeenCalledWith({ where: { id: 'change_1' }, data: { status: 'APPLIED' } });
+        });
+
+        it('on the renewal date of a downgrade, makes viewers of the members over the smaller plan before the plan switches', async () => {
+            const scheduledDowngrade = scheduled({ kind: PlanChangeKind.DOWNGRADE, fromPlan: BillingPlan.GROWTH, toPlan: BillingPlan.BASIC, keepMemberIds: ['member_1'] });
+            const { service, prisma, entitlements } = build({
+                openChanges: [scheduledDowngrade],
+                subscriptions: { sub_current: { id: 'sub_current', status: 'cancelled' }, sub_replacement: { id: 'sub_replacement', status: 'active', current_end: null } },
+            });
+            await service.advanceOpenChanges();
+
+            expect(entitlements.fitTeamToPlan).toHaveBeenCalledWith('org_1', 'BASIC', ['member_1']);
+            expect(entitlements.fitTeamToPlan.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+        });
+
+        it('leaves the change waiting when the team could not be brought down, so the next check tries again', async () => {
+            const scheduledDowngrade = scheduled({ kind: PlanChangeKind.DOWNGRADE, fromPlan: BillingPlan.GROWTH, toPlan: BillingPlan.BASIC, keepMemberIds: [] });
+            const { service, prisma, entitlements } = build({
+                openChanges: [scheduledDowngrade],
+                subscriptions: { sub_current: { id: 'sub_current', status: 'cancelled' }, sub_replacement: { id: 'sub_replacement', status: 'active', current_end: null } },
+            });
+            entitlements.fitTeamToPlan.mockRejectedValue(new Error('database unavailable'));
+            await service.advanceOpenChanges();
+
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('leaves the team alone when an upgrade takes over', async () => {
+            const { service, entitlements } = build({
+                openChanges: [scheduled()],
+                subscriptions: { sub_current: { id: 'sub_current', status: 'cancelled' }, sub_replacement: { id: 'sub_replacement', status: 'active', current_end: null } },
+            });
+            await service.advanceOpenChanges();
+
+            expect(entitlements.fitTeamToPlan).not.toHaveBeenCalled();
         });
 
         it('stops an old subscription that is still running on the renewal date, so the customer is not charged twice', async () => {

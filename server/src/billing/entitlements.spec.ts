@@ -45,7 +45,15 @@ describe('cleanOverrides', () => {
 });
 
 describe('EntitlementsService', () => {
-    function build(options: { organization?: Record<string, unknown> | null; activeMembers?: number; openInvitations?: number } = {}) {
+    function build(
+        options: {
+            organization?: Record<string, unknown> | null;
+            activeMembers?: number;
+            openInvitations?: number;
+            seatedMembers?: Array<Record<string, unknown>>;
+            openInvitationRows?: Array<{ id: string }>;
+        } = {},
+    ) {
         const organization =
             options.organization === undefined
                 ? { billingPlan: BillingPlan.BASIC, externalSubscriptionId: 'sub_1', entitlementOverrides: null }
@@ -55,11 +63,36 @@ describe('EntitlementsService', () => {
                 findUnique: jest.fn().mockResolvedValue(organization),
                 updateMany: jest.fn().mockResolvedValue({ count: organization ? 1 : 0 }),
             },
-            organizationMember: { count: jest.fn().mockResolvedValue(options.activeMembers ?? 0) },
-            teamInvite: { count: jest.fn().mockResolvedValue(options.openInvitations ?? 0) },
+            organizationMember: {
+                count: jest.fn().mockResolvedValue(options.activeMembers ?? 0),
+                findMany: jest.fn().mockResolvedValue(options.seatedMembers ?? []),
+                updateMany: jest.fn().mockReturnValue('members-to-viewers'),
+            },
+            teamInvite: {
+                count: jest.fn().mockResolvedValue(options.openInvitations ?? 0),
+                findMany: jest.fn().mockResolvedValue(options.openInvitationRows ?? []),
+                updateMany: jest.fn().mockReturnValue('invitations-cancelled'),
+            },
+            $transaction: jest.fn().mockResolvedValue(undefined),
         };
-        return { service: new EntitlementsService(prisma as never), prisma };
+        const redis = { deleteSession: jest.fn().mockResolvedValue(undefined) };
+        return { service: new EntitlementsService(prisma as never, redis as never), prisma, redis };
     }
+
+    /** Shop B: eight people who each hold a seat, in the order they joined. */
+    const seatHolder = (id: string, role: string, dayJoined: number) => ({ id, userId: `user_${id}`, role, joinedAt: new Date(Date.UTC(2026, 0, dayJoined)) });
+    const shopB = [
+        seatHolder('asha', 'OWNER', 1),
+        seatHolder('ravi', 'ADMIN', 2),
+        seatHolder('lila', 'MANAGER', 3),
+        seatHolder('meena', 'AGENT', 4),
+        seatHolder('tom', 'AGENT', 5),
+        seatHolder('priya', 'AGENT', 6),
+        seatHolder('sam', 'AGENT', 7),
+        seatHolder('dev', 'AGENT', 8),
+    ];
+    const memberIdsMadeViewers = (prisma: { organizationMember: { updateMany: jest.Mock } }) =>
+        (prisma.organizationMember.updateMany.mock.calls[0] as [{ where: { id: { in: string[] } } }])[0].where.id.in;
 
     it('allows a seat while members and open invitations are under the limit', async () => {
         const { service } = build({ activeMembers: 3, openInvitations: 1 });
@@ -116,6 +149,64 @@ describe('EntitlementsService', () => {
 
         await service.setOverrides('org_1', null);
         expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { entitlementOverrides: Prisma.DbNull } });
+    });
+
+    it('makes viewers of the members the owner did not choose, and cancels invitations that no longer fit', async () => {
+        const { service, prisma, redis } = build({ seatedMembers: shopB, openInvitationRows: [{ id: 'invite_1' }] });
+        await service.fitTeamToPlan('org_1', BillingPlan.BASIC, ['ravi', 'meena', 'tom', 'priya']);
+
+        expect(memberIdsMadeViewers(prisma)).toEqual(['lila', 'sam', 'dev']);
+        expect(prisma.organizationMember.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['lila', 'sam', 'dev'] } }, data: { role: 'VIEWER' } });
+        expect(prisma.teamInvite.updateMany).toHaveBeenCalledWith({
+            where: { id: { in: ['invite_1'] } },
+            data: { status: InviteStatus.REVOKED, revokedAt: expect.any(Date) as Date },
+        });
+        expect(redis.deleteSession.mock.calls.map(([userId]: [string]) => userId)).toEqual(['user_lila', 'user_sam', 'user_dev']);
+    });
+
+    it('without a choice, keeps seats by role and then by who joined first', async () => {
+        const { service, prisma } = build({ seatedMembers: shopB });
+        await service.fitTeamToPlan('org_1', BillingPlan.BASIC);
+
+        // Owner, admin, manager, then the two agents who joined first.
+        expect(memberIdsMadeViewers(prisma)).toEqual(['priya', 'sam', 'dev']);
+    });
+
+    it('never moves the owner, whatever was chosen', async () => {
+        const { service, prisma } = build({ seatedMembers: shopB });
+        await service.fitTeamToPlan('org_1', BillingPlan.BASIC, ['ravi', 'lila', 'meena', 'tom', 'priya']);
+
+        // Five were chosen beside the owner: the last of them gives way.
+        expect(memberIdsMadeViewers(prisma)).toEqual(['priya', 'sam', 'dev']);
+    });
+
+    it('keeps open invitations while seats are left for them, oldest first', async () => {
+        const { service, prisma } = build({ seatedMembers: shopB.slice(0, 3), openInvitationRows: [{ id: 'invite_1' }, { id: 'invite_2' }, { id: 'invite_3' }] });
+        await service.fitTeamToPlan('org_1', BillingPlan.BASIC);
+
+        expect(memberIdsMadeViewers(prisma)).toEqual([]);
+        expect(prisma.teamInvite.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['invite_3'] } } }));
+    });
+
+    it('changes nothing for a team that fits, or a plan without a limit', async () => {
+        const teamThatFits = build({ seatedMembers: shopB.slice(0, 5) });
+        await teamThatFits.service.fitTeamToPlan('org_1', BillingPlan.BASIC);
+        expect(teamThatFits.prisma.$transaction).not.toHaveBeenCalled();
+
+        const planWithoutLimit = build({ seatedMembers: shopB });
+        await planWithoutLimit.service.fitTeamToPlan('org_1', BillingPlan.ADVANCE);
+        expect(planWithoutLimit.prisma.organizationMember.findMany).not.toHaveBeenCalled();
+    });
+
+    it('uses the workspace exception as the team size of the new plan', async () => {
+        const { service, prisma } = build({
+            organization: { billingPlan: BillingPlan.GROWTH, externalSubscriptionId: 'sub_1', entitlementOverrides: { limits: { teamMembers: 7 } } },
+            seatedMembers: shopB,
+            activeMembers: 8,
+        });
+        await expect(service.seatsOnPlan('org_1', BillingPlan.BASIC)).resolves.toEqual({ max: 7, used: 8 });
+        await service.fitTeamToPlan('org_1', BillingPlan.BASIC);
+        expect(memberIdsMadeViewers(prisma)).toEqual(['dev']);
     });
 
     it('says so when the workspace does not exist', async () => {

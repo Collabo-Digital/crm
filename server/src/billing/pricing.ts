@@ -1,5 +1,7 @@
 import { BillingPlan } from '@prisma/client';
 
+import { LIMITS } from './entitlements';
+
 export type BillingCurrency = 'INR' | 'USD';
 export const BILLING_CURRENCIES: BillingCurrency[] = ['INR', 'USD'];
 
@@ -44,7 +46,7 @@ export const PLANS: PlanPricing[] = [
         price: { INR: 5000, USD: 59 },
         selfServe: true,
         conversations: { included: 5_000, fee: { INR: 0.2, USD: 0.0024 } },
-        members: { included: 5, fee: { INR: 1000, USD: 12 } },
+        members: { included: LIMITS.teamMembers.max.BASIC, fee: null },
         callingMinutes: { included: 1_000, fee: { INR: 0.35, USD: 0.004 } },
         instagram: { INR: 799, USD: 9.99 },
     },
@@ -56,7 +58,7 @@ export const PLANS: PlanPricing[] = [
         highlighted: true,
         selfServe: true,
         conversations: { included: 100_000, fee: { INR: 0.1, USD: 0.0012 } },
-        members: { included: 10, fee: { INR: 800, USD: 10 } },
+        members: { included: LIMITS.teamMembers.max.GROWTH, fee: null },
         callingMinutes: { included: 2_000, fee: { INR: 0.25, USD: 0.003 } },
         instagram: { INR: 799, USD: 9.99 },
     },

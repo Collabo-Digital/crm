@@ -64,14 +64,14 @@ describe('UsageBillingService', () => {
         expect(usage.usage).toHaveBeenCalledWith('org_1', '2026-10');
         expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', {
             name: 'Collabo usage, October 2026',
-            amount: 363_534,
+            amount: 127_534,
             currency: 'INR',
-            description: '1,234 conversations over the plan, 100 calling minutes over the plan, 2 extra team members, 1 Instagram account, GST 18%. Ref collabo-usage-bill_1',
+            description: '1,234 conversations over the plan, 100 calling minutes over the plan, 1 Instagram account, GST 18%. Ref collabo-usage-bill_1',
         });
         expect(razorpay.addonsSince).not.toHaveBeenCalled();
         expect(finalUpdate()).toEqual({ status: UsageBillStatus.ADDED, externalId: 'ao_1', note: null });
         // The priced usage is saved before Razorpay is called.
-        expect(prisma.usageBill.update.mock.calls[0][0].data).toMatchObject({ plan: 'BASIC', currency: 'INR', subtotal: 308_080, tax: 55_454, total: 363_534 });
+        expect(prisma.usageBill.update.mock.calls[0][0].data).toMatchObject({ plan: 'BASIC', currency: 'INR', subtotal: 108_080, tax: 19_454, total: 127_534 });
     });
 
     it('bills a month that had two plans with the larger plan, whichever the subscription is on now', async () => {
@@ -89,7 +89,7 @@ describe('UsageBillingService', () => {
 
         expect(razorpay.addAddon).not.toHaveBeenCalled();
         expect(razorpay.createPaymentLink).toHaveBeenCalledWith(expect.objectContaining({
-            amount: 363_534,
+            amount: 127_534,
             currency: 'INR',
             reference_id: 'collabo-usage-bill_1',
             customer: { name: 'Acme', email: 'payer@acme.test', contact: '+919800000000' },
@@ -101,7 +101,7 @@ describe('UsageBillingService', () => {
     it('bills a dollar subscription in cents, without GST', async () => {
         subscription({ plan_id: 'plan_basicUSD' });
         await service.tick(NOW);
-        expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', expect.objectContaining({ amount: 3_735, currency: 'USD' }));
+        expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', expect.objectContaining({ amount: 1_335, currency: 'USD' }));
     });
 
     it('never charges usage to a subscription on another plan, such as an earlier price', async () => {

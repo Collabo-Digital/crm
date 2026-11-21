@@ -4111,6 +4111,8 @@ model PlanChange {
   effectiveAt            DateTime         @map("effective_at")
   /// The upgrade difference taken at checkout, in paise.
   amountCharged          Int              @default(0) @map("amount_charged")
+  /// A downgrade over the new plan's team size: the members the owner chose to keep a seat.
+  keepMemberIds          String[]         @default([]) @map("keep_member_ids")
   createdAt              DateTime         @default(now()) @map("created_at")
   updatedAt              DateTime         @updatedAt @map("updated_at")
 

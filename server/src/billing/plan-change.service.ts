@@ -5,6 +5,7 @@ import { BillingPlan, PlanChange, PlanChangeKind, PlanChangeStatus, Prisma, Subs
 
 import { PrismaService } from '../prisma/prisma.service';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
+import { EntitlementsService } from './entitlements.service';
 import { BillingCurrency, periodOf, PLANS, pricingPlan, usageCharges } from './pricing';
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
@@ -45,6 +46,7 @@ export class PlanChangeService {
         private readonly razorpay: RazorpayService,
         private readonly config: ConfigService,
         private readonly usage: UsageService,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     /** What a change would cost and when it would start. Throws when it is not allowed. */
@@ -116,6 +118,8 @@ export class PlanChangeService {
             kind === PlanChangeKind.DOWNGRADE
                 ? usageCharges(pricingPlan(toPlan), currency, await this.usage.usage(organizationId, periodOf(new Date())))
                 : null;
+        // A team larger than the smaller plan is not billed for: the owner chooses who keeps a seat.
+        const seatsOnNewPlan = kind === PlanChangeKind.DOWNGRADE ? await this.entitlements.seatsOnPlan(organizationId, toPlan) : null;
 
         return {
             kind,
@@ -125,6 +129,7 @@ export class PlanChangeService {
             amountDue,
             effectiveAt: new Date(periodEndMs),
             overageOnNewPlan,
+            seatsOnNewPlan,
             // For start(): never taken from the client.
             targetRazorpayPlanId,
             previousSubscriptionId: currentSubscriptionId,
@@ -132,8 +137,12 @@ export class PlanChangeService {
     }
 
     /** Creates the replacement subscription and the record of the change; the client then opens checkout. */
-    async start(organizationId: string, userId: string, toPlan: BillingPlan) {
+    async start(organizationId: string, userId: string, toPlan: BillingPlan, keepMemberIds: string[] = []) {
         const quote = await this.preview(organizationId, toPlan);
+        const maxTeamMembers = quote.seatsOnNewPlan?.max ?? null;
+        if (maxTeamMembers !== null && keepMemberIds.length > maxTeamMembers) {
+            throw new BadRequestException(`The ${pricingPlan(toPlan).name} plan allows ${maxTeamMembers} team members. Choose who keeps a seat.`);
+        }
 
         // An earlier checkout that was never finished gives way to this one.
         await this.cancelChanges({ organizationId, status: PlanChangeStatus.PENDING });
@@ -164,6 +173,7 @@ export class PlanChangeService {
                     previousSubscriptionId: quote.previousSubscriptionId,
                     effectiveAt: quote.effectiveAt,
                     amountCharged: quote.amountDue,
+                    keepMemberIds,
                 },
             });
         } catch (err) {
@@ -241,6 +251,11 @@ export class PlanChangeService {
             if (hasRenewed) {
                 this.logger.error(`REFUND NEEDED: subscription ${change.previousSubscriptionId} of org ${change.organizationId} renewed after its plan change ${change.id}`);
             }
+        }
+
+        // Before the plan switches: a failure here leaves the change SCHEDULED, and the next check tries again.
+        if (change.kind === PlanChangeKind.DOWNGRADE) {
+            await this.entitlements.fitTeamToPlan(change.organizationId, change.toPlan, change.keepMemberIds);
         }
 
         await this.prisma.$transaction([

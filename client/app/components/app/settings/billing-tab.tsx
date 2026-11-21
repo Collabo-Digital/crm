@@ -3,9 +3,10 @@ import { CreditCard, ExternalLink, Loader2 } from "lucide-react";
 
 import { CurrencyToggle, formatCount, formatMinor, formatPrice, PlanCards, PRICING_NOTE } from "~/components/billing/plan-cards";
 import { ConfirmChangeDialog } from "~/components/app/settings/confirm-change-dialog";
+import { KeepSeatsDialog } from "~/components/app/settings/keep-seats-dialog";
 import { Button } from "~/components/ui/button";
-import { useBillingPlans, useBillingUsage } from "~/hooks/use-billing";
-import { usePlanChange } from "~/hooks/use-billing-mutations";
+import { useBillingPlans, useBillingUsage, useEntitlements } from "~/hooks/use-billing";
+import { usePlanChange, useSubscribeWorkspace } from "~/hooks/use-billing-mutations";
 import { useCurrentRole } from "~/hooks/use-current-role";
 import { formatDate } from "~/lib/format-date";
 import { cn } from "~/lib/utils";
@@ -192,6 +193,11 @@ export function BillingTab({ orgId }: { orgId: string }) {
   const [chosen, setChosen] = useState<BillingCurrency | null>(null);
   const { role } = useCurrentRole();
   const planChange = usePlanChange(orgId);
+  // A workspace without a subscription: the plan its owner picked to subscribe to.
+  const workspaceSubscription = useSubscribeWorkspace(orgId);
+  const { data: entitlements } = useEntitlements(orgId);
+  const [planToSubscribe, setPlanToSubscribe] = useState<BillingPlan | null>(null);
+  const [isChoosingSeats, setIsChoosingSeats] = useState(false);
   // Usage is in the currency the workspace pays in; the switch is for comparing plans.
   const currency = summary?.subscription?.currency ?? "INR";
   const planCurrency = chosen ?? currency;
@@ -220,6 +226,26 @@ export function BillingTab({ orgId }: { orgId: string }) {
   // Rupees only for now: the switch appears once a plan can be bought in dollars.
   const offersDollars = Object.values(catalog?.checkout ?? {}).some((currencies) => currencies?.includes("USD"));
   const confirmation = planChange.preview && catalog ? planChangeConfirmation(planChange.preview, catalog) : null;
+  // A downgrade to a plan smaller than the team: the owner chooses who keeps a seat. Null: the team fits.
+  const seatsOnNewPlan = planChange.preview?.seatsOnNewPlan ?? null;
+  const teamSizeOnNewPlan = seatsOnNewPlan && seatsOnNewPlan.max !== null && seatsOnNewPlan.used > seatsOnNewPlan.max ? seatsOnNewPlan.max : null;
+
+  // A workspace made before the paywall, or whose subscription ended, can subscribe here.
+  const canSubscribe = isOwner && (!sub || hasSubscriptionEnded);
+  const planPicked = canSubscribe ? catalog?.plans.find((pricingPlan) => pricingPlan.id === planToSubscribe) ?? null : null;
+  const planPickedPrice = planPicked?.price
+    ? `${formatPrice(planPicked.price[planCurrency], planCurrency)} a month${planCurrency === "INR" ? ` + ${catalog?.gstPercent ?? 18}% GST` : ""}`
+    : "";
+  // A team larger than the picked plan: the owner chooses who keeps a seat before paying. Null: the team fits.
+  const seatsInUse = entitlements?.used.teamMembers ?? 0;
+  const teamSizeOnPlanPicked =
+    planPicked && planPicked.members.included !== null && seatsInUse > planPicked.members.included ? planPicked.members.included : null;
+
+  function handleSubscribe() {
+    if (!planPicked) return;
+    if (teamSizeOnPlanPicked !== null) setIsChoosingSeats(true);
+    else void workspaceSubscription.subscribe(planPicked.id, planCurrency);
+  }
 
   return (
     <div className="space-y-5">
@@ -256,6 +282,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
         ) : (
           <p className="text-sm text-muted-foreground">
             This workspace isn't on a paid plan yet. This month's usage is below; nothing is charged for it.
+            {canSubscribe ? " Choose a plan below to subscribe." : ""}
           </p>
         )}
       </Card>
@@ -295,7 +322,24 @@ export function BillingTab({ orgId }: { orgId: string }) {
 
       {catalog && (
         <Card title="Plans" help={PRICING_NOTE} action={offersDollars ? <CurrencyToggle value={planCurrency} onChange={setChosen} /> : undefined}>
-          <PlanCards catalog={catalog} currency={planCurrency} current={sub ? sub.plan : null} />
+          <PlanCards
+            catalog={catalog}
+            currency={planCurrency}
+            current={sub ? sub.plan : null}
+            selected={canSubscribe ? planToSubscribe : undefined}
+            onSelect={canSubscribe && !workspaceSubscription.isProcessing ? setPlanToSubscribe : undefined}
+          />
+          {canSubscribe && (
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+              <p className="text-xs text-muted-foreground">
+                {planPicked ? `${planPickedPrice}, paid through Razorpay. The plan starts once the payment is confirmed.` : "Choose a plan to subscribe."}
+              </p>
+              <Button disabled={!planPicked || workspaceSubscription.isProcessing} onClick={handleSubscribe}>
+                {workspaceSubscription.isProcessing ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                {planPicked ? `Subscribe to ${planPicked.name}` : "Subscribe"}
+              </Button>
+            </div>
+          )}
           {changeablePlans.length > 0 && (
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               {changeablePlans.map((targetPlan) => {
@@ -326,7 +370,35 @@ export function BillingTab({ orgId }: { orgId: string }) {
         </Card>
       )}
 
-      {confirmation && (
+      {confirmation && teamSizeOnNewPlan !== null && planChange.preview && (
+        <KeepSeatsDialog
+          orgId={orgId}
+          title={confirmation.title}
+          points={confirmation.points}
+          maxTeamMembers={teamSizeOnNewPlan}
+          startsWhen={`on ${formatDate(planChange.preview.effectiveAt)}`}
+          confirmLabel={confirmation.confirmLabel}
+          onConfirm={(keepMemberIds) => void planChange.confirmChange(keepMemberIds)}
+          onCancel={planChange.cancelChange}
+        />
+      )}
+      {isChoosingSeats && planPicked && teamSizeOnPlanPicked !== null && (
+        <KeepSeatsDialog
+          orgId={orgId}
+          title={`Subscribe to ${planPicked.name}?`}
+          points={[`You pay ${planPickedPrice}.`]}
+          maxTeamMembers={teamSizeOnPlanPicked}
+          startsWhen="when you subscribe"
+          confirmLabel="Continue to payment"
+          onConfirm={(keepMemberIds) => {
+            // Closed first: a dialog that is still open keeps the focus and makes the payment window unusable.
+            setIsChoosingSeats(false);
+            void workspaceSubscription.subscribe(planPicked.id, planCurrency, keepMemberIds);
+          }}
+          onCancel={() => setIsChoosingSeats(false)}
+        />
+      )}
+      {confirmation && teamSizeOnNewPlan === null && (
         <ConfirmChangeDialog
           open
           title={confirmation.title}

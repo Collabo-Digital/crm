@@ -252,6 +252,84 @@ describe('BillingService.cancelSubscriptionAsAdmin', () => {
     });
 });
 
+describe('BillingService.subscribeWorkspace', () => {
+    const paidCheckout = {
+        email: 'owner@example.com',
+        isSuperAdmin: false,
+        pendingBillingPlan: BillingPlan.GROWTH,
+        pendingBillingInterval: 'MONTHLY',
+        pendingBillingCurrency: 'INR',
+        pendingExternalCustomerId: 'cust_1',
+        pendingExternalSubscriptionId: 'sub_new',
+        pendingSubscriptionStatus: SubscriptionStatus.ACTIVE,
+        pendingCurrentPeriodEnd: null,
+    };
+
+    function build(options: { organization?: Record<string, unknown> | null; owner?: Record<string, unknown> } = {}) {
+        const owner = { ...paidCheckout, ...options.owner };
+        const organization = options.organization === undefined ? { externalSubscriptionId: null, subscriptionStatus: null } : options.organization;
+        const transaction = {
+            user: { findUniqueOrThrow: jest.fn().mockResolvedValue(owner), update: jest.fn().mockResolvedValue(undefined) },
+            freePlanGrant: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
+            organization: {
+                update: jest.fn().mockResolvedValue(undefined),
+                findUniqueOrThrow: jest.fn().mockResolvedValue({ billingPlan: owner.pendingBillingPlan }),
+            },
+        };
+        const prisma = {
+            user: { findUniqueOrThrow: jest.fn().mockResolvedValue(owner) },
+            organization: { findUnique: jest.fn().mockResolvedValue(organization) },
+            $transaction: jest.fn().mockImplementation((runInTransaction: (tx: typeof transaction) => unknown) => runInTransaction(transaction)),
+        };
+        const service = new BillingService(prisma as never, {} as never, new ConfigService({}), {} as never);
+        return { service, prisma, transaction };
+    }
+
+    it('puts the subscription the owner paid for on a workspace that never had one', async () => {
+        const { service, transaction } = build();
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).resolves.toEqual({ plan: 'GROWTH' });
+        expect(transaction.organization.update).toHaveBeenCalledWith({
+            where: { id: 'org_1' },
+            data: expect.objectContaining({ billingPlan: 'GROWTH', externalSubscriptionId: 'sub_new', subscriptionStatus: 'ACTIVE' }) as unknown,
+        });
+        // The paid checkout is spent: it cannot be put on a second workspace.
+        expect(transaction.user.update).toHaveBeenCalledWith({
+            where: { id: 'user_1' },
+            data: expect.objectContaining({ pendingExternalSubscriptionId: null, pendingSubscriptionStatus: null }) as unknown,
+        });
+    });
+
+    it('lets a workspace whose subscription ended subscribe again', async () => {
+        const { service, transaction } = build({ organization: { externalSubscriptionId: 'sub_old', subscriptionStatus: SubscriptionStatus.CANCELLED } });
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).resolves.toEqual({ plan: 'GROWTH' });
+        expect(transaction.organization.update).toHaveBeenCalled();
+    });
+
+    it('refuses a workspace that already has a live subscription', async () => {
+        const { service, prisma } = build({ organization: { externalSubscriptionId: 'sub_old', subscriptionStatus: SubscriptionStatus.ACTIVE } });
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).rejects.toThrow('already has a subscription');
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['has not paid yet', { pendingSubscriptionStatus: SubscriptionStatus.CREATED }],
+        ['never opened a checkout', { pendingSubscriptionStatus: null, pendingExternalSubscriptionId: null }],
+    ])('changes nothing when the owner %s', async (_caseName, owner) => {
+        const { service, prisma } = build({ owner });
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).rejects.toThrow('still being confirmed');
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('says so when the workspace does not exist', async () => {
+        const { service } = build({ organization: null });
+        await expect(service.subscribeWorkspace('user_1', 'org_missing')).rejects.toThrow('Workspace not found');
+    });
+});
+
 describe('BillingService.handleWebhookEvent, subscription status', () => {
     function build() {
         const prisma = {

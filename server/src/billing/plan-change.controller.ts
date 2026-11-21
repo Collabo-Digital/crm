@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../auth/interfaces/jwt-payload.interface';
 import { PlanChangeDto } from './dto/plan-change.dto';
+import { StartPlanChangeDto } from './dto/start-plan-change.dto';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
 import { PlanChangeService } from './plan-change.service';
 
@@ -26,12 +27,13 @@ export class PlanChangeController {
             amountDue: quote.amountDue,
             effectiveAt: quote.effectiveAt,
             overageOnNewPlan: quote.overageOnNewPlan,
+            seatsOnNewPlan: quote.seatsOnNewPlan,
         };
     }
 
     @Post()
-    start(@CurrentUser() user: SessionPayload, @Body() dto: PlanChangeDto) {
-        return this.planChanges.start(user.orgId!, user.sub, dto.plan);
+    start(@CurrentUser() user: SessionPayload, @Body() dto: StartPlanChangeDto) {
+        return this.planChanges.start(user.orgId!, user.sub, dto.plan, dto.keepMemberIds);
     }
 
     @Post('verify')
