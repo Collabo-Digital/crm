@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { billingService } from "~/services/billing.service";
+import { useAuthStore } from "~/stores/auth.store";
+import type { PlanFeature } from "~/types/api";
 
 export const billingKeys = {
   all: ["billing"] as const,
@@ -54,4 +56,25 @@ export function useBillingUsage(orgId: string | null, enabled = true) {
  */
 export function useEntitlements(orgId: string | null) {
   return useQuery({ queryKey: billingKeys.entitlements(orgId ?? ""), queryFn: billingService.getEntitlements, enabled: !!orgId, staleTime: 0 });
+}
+
+/**
+ * Whether the workspace's plan includes a feature (null: every plan has it).
+ * Undefined until the answer is known, so a screen neither flashes locked nor
+ * asks a route the server would refuse. When the plan cannot be read, the
+ * screen is shown and the server decides. Cached for five minutes: a plan
+ * changes rarely, and subscribing or changing plan reloads it.
+ */
+export function usePlanFeature(feature: PlanFeature | null): boolean | undefined {
+  const currentOrgId = useAuthStore((state) => state.currentOrgId);
+  // The Collabo team, also while logged in as the customer: the server does not hold them to the plan.
+  const isCollaboTeam = useAuthStore((state) => state.user?.isSuperAdmin === true || !!state.impersonatedBy);
+  const { data: entitlements, isError: isPlanUnreadable } = useQuery({
+    queryKey: billingKeys.entitlements(currentOrgId ?? ""),
+    queryFn: billingService.getEntitlements,
+    enabled: !!currentOrgId && feature !== null && !isCollaboTeam,
+    staleTime: 5 * 60_000,
+  });
+  if (feature === null || isCollaboTeam || isPlanUnreadable) return true;
+  return entitlements?.features[feature];
 }

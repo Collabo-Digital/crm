@@ -16,6 +16,8 @@ import { PageHeader, PageHeaderActions, PageHeaderContent, PageHeaderDescription
 import { useAutomations } from "~/hooks/use-automation-queries";
 import { useTemplatePack } from "~/hooks/use-campaign-queries";
 import { useCurrentRole } from "~/hooks/use-current-role";
+import { useEntitlements } from "~/hooks/use-billing";
+import { useAuthStore } from "~/stores/auth.store";
 import { canEditAutomations } from "~/lib/permissions";
 import { useDebounced } from "~/hooks/use-debounced";
 import { AUTOMATION_STATUS_CLASS, AUTOMATION_STATUS_LABEL, CHANNEL_LABEL, PLAYBOOKS, type Playbook } from "~/lib/automation-blocks";
@@ -51,6 +53,10 @@ export default function AutomationsPage() {
   const rows = data?.data ?? [];
   // Collabo's recommended messages: whether they go live by themselves, and the cart discount.
   const { data: packView } = useTemplatePack();
+  // The plan's limit on live automations the customer built; null: unlimited.
+  const currentOrgId = useAuthStore((state) => state.currentOrgId);
+  const { data: entitlements } = useEntitlements(currentOrgId);
+  const maxActiveAutomations = entitlements?.limits.activeAutomations ?? null;
   const pack = packView?.pack ?? null;
 
   return (
@@ -85,6 +91,13 @@ export default function AutomationsPage() {
           )}
         </PageHeaderActions>
       </PageHeader>
+
+      {entitlements && maxActiveAutomations !== null && (
+        <p className="text-caption text-muted-foreground">
+          {entitlements.used.activeAutomations} of {maxActiveAutomations} active automations on your plan. The messages Collabo sets up
+          for you don't count.
+        </p>
+      )}
 
       {canManage && pack && <PackTurnOnBanner rows={rows} autoActivate={pack.autoActivate} />}
 

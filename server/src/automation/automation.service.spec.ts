@@ -29,7 +29,7 @@ describe('AutomationService: a sheet trigger going live', () => {
             $executeRaw: jest.fn(),
         };
         const prisma = { ...db, $transaction: jest.fn(async (arg: unknown) => (typeof arg === 'function' ? arg(db) : Promise.all(arg as unknown[]))) };
-        const s = new AutomationService(prisma as never, {} as never);
+        const s = new AutomationService(prisma as never, {} as never, { assertCanActivateAutomation: jest.fn() } as never);
         jest.spyOn(s, 'findOne').mockResolvedValue({} as never);
         return { s, db };
     }
@@ -67,7 +67,7 @@ describe('AutomationService: the recommended pack’s system paths', () => {
             $executeRaw: jest.fn(),
         };
         const prisma = { ...db, $transaction: jest.fn(async (arg: unknown) => (typeof arg === 'function' ? arg(db) : Promise.all(arg as unknown[]))) };
-        return { s: new AutomationService(prisma as never, {} as never), db };
+        return { s: new AutomationService(prisma as never, {} as never, { assertCanActivateAutomation: jest.fn() } as never), db };
     }
 
     it('makes a draft nobody owns, checked like a saved draft', async () => {
@@ -103,5 +103,62 @@ describe('AutomationService: the recommended pack’s system paths', () => {
         const save = service();
         await expect(save.s.saveSystemDefinition('a1', 'o', steps as never, { steps: [] })).resolves.toBeNull();
         expect(save.db.automation.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ definition: { equals: { steps: [] } } }) }));
+    });
+});
+
+describe('AutomationService: the plan\u2019s active automation limit', () => {
+    function service(row: Record<string, unknown>, options: { isOverLimit?: boolean } = {}) {
+        const db = {
+            automation: { findFirst: jest.fn().mockResolvedValue({ ...row, triggers: [], publishedVersion: null }), update: jest.fn().mockResolvedValue({}) },
+            automationTrigger: { count: jest.fn().mockResolvedValue(0), updateMany: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), upsert: jest.fn() },
+            automationVersion: { create: jest.fn().mockResolvedValue({ id: 'v2' }) },
+            channelMedia: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null) },
+            $executeRaw: jest.fn(),
+        };
+        type RunInTransaction = (transaction: typeof db) => unknown;
+        const prisma = {
+            ...db,
+            $transaction: jest.fn((work: RunInTransaction | unknown[]) => (typeof work === 'function' ? work(db) : Promise.all(work))),
+        };
+        const limitReached = new Error('Plan limit reached: your plan allows 3 active automations.');
+        const entitlements = {
+            assertCanActivateAutomation: options.isOverLimit ? jest.fn().mockRejectedValue(limitReached) : jest.fn().mockResolvedValue(undefined),
+        };
+        const s = new AutomationService(prisma as never, {} as never, entitlements as never);
+        jest.spyOn(s, 'findOne').mockResolvedValue({} as never);
+        return { s, db, entitlements };
+    }
+    const steps = [{ id: 't', type: 'trigger', config: { channel: 'whatsapp', event: 'order_fulfilled' } }, { id: 'n', type: 'add_note', config: { text: 'x' } }];
+    const automationRow = (extra: Record<string, unknown>) => ({
+        id: 'a1', organizationId: 'o', status: 'DRAFT', version: 0, publishedVersionId: null, packKey: null,
+        definition: { steps }, settings: { oncePerContact: 'ever' }, platform: 'WHATSAPP', channelId: 'ch', ...extra,
+    });
+    const viewer = { userId: 'u1' };
+
+    it.each([
+        ['publishing a draft', 'publish', { status: 'DRAFT' }],
+        ['resuming a paused one', 'resume', { status: 'PAUSED', publishedVersionId: 'v1' }],
+    ] as const)('refuses %s when the plan\u2019s limit is reached, and changes nothing', async (_caseName, action, extra) => {
+        const { s, db, entitlements } = service(automationRow(extra), { isOverLimit: true });
+
+        await expect(s[action]('a1', 'o', viewer)).rejects.toThrow('Plan limit reached');
+        expect(entitlements.assertCanActivateAutomation).toHaveBeenCalledWith('o');
+        expect(db.automation.update).not.toHaveBeenCalled();
+        expect(db.automationVersion.create).not.toHaveBeenCalled();
+    });
+
+    it('does not count publishing a live automation again', async () => {
+        const { s, entitlements } = service(automationRow({ status: 'ACTIVE', version: 1, publishedVersionId: 'v1' }), { isOverLimit: true });
+
+        await s.publish('a1', 'o', viewer);
+        expect(entitlements.assertCanActivateAutomation).not.toHaveBeenCalled();
+    });
+
+    it.each(['publish', 'resume'] as const)('never counts a built-in automation on %s', async (action) => {
+        const builtInRow = automationRow({ packKey: 'order_shipped', status: action === 'resume' ? 'PAUSED' : 'DRAFT', publishedVersionId: action === 'resume' ? 'v1' : null });
+        const { s, entitlements } = service(builtInRow, { isOverLimit: true });
+
+        await s[action]('a1', 'o', viewer);
+        expect(entitlements.assertCanActivateAutomation).not.toHaveBeenCalled();
     });
 });

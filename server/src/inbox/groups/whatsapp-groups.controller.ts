@@ -3,6 +3,7 @@ import { UserRole } from '@prisma/client';
 import type { Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequireSection } from '../../auth/decorators/require-section.decorator';
+import { RequireFeature } from '../../billing/require-feature.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { INBOX_ROLES } from '../inbox.controller';
@@ -13,6 +14,7 @@ const GROUP_MANAGERS = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER];
 
 /** WhatsApp groups: everyone in the inbox can see them; managers run them. Their chats are inbox conversations. */
 @Controller('inbox/groups')
+@RequireFeature('whatsappGroups')
 @RequireSection('chat')
 @Roles(...INBOX_ROLES)
 export class WhatsAppGroupsController {

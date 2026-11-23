@@ -381,3 +381,16 @@ describe('BillingService.handleWebhookEvent, subscription status', () => {
         expect(organizationFilterOf(prisma)).toEqual({ externalSubscriptionId: 'sub_1' });
     });
 });
+
+describe('BillingService.plans', () => {
+    it('says what each plan includes, from the catalogue the server enforces', () => {
+        const service = new BillingService({} as never, {} as never, new ConfigService({}), {} as never);
+        const plansById = Object.fromEntries(service.plans().plans.map((plan) => [plan.id, plan]));
+
+        expect(plansById.BASIC.features).toEqual({ broadcasts: false, segments: false, whatsappCalling: false, whatsappGroups: false });
+        expect(plansById.BASIC.limits).toEqual({ teamMembers: 5, activeAutomations: 3 });
+        expect(plansById.GROWTH.features.broadcasts).toBe(true);
+        expect(plansById.GROWTH.limits).toEqual({ teamMembers: 10, activeAutomations: null });
+        expect(plansById.ADVANCE.limits).toEqual({ teamMembers: null, activeAutomations: null });
+    });
+});

@@ -6,6 +6,9 @@ import { EmptyState } from "~/components/app/empty-state";
 import { Navbar } from "~/components/app/navbar";
 import { ImpersonationBanner } from "~/components/app/impersonation-banner";
 import { ReadOnlyBanner } from "~/components/app/read-only-banner";
+import { PlanFeatureGate } from "~/components/app/plan-feature-gate";
+import { usePlanFeature } from "~/hooks/use-billing";
+import { planFeatureForPath } from "~/lib/plan-features";
 import { Button } from "~/components/ui/button";
 import { AuthGuard } from "~/components/guards/auth-guard";
 import { useMembershipSync, useSectionAccess } from "~/hooks/use-section-access";
@@ -55,6 +58,8 @@ export default function AppLayout() {
   const matches = useMatches();
   const signedIn = useAuthStore((state) => state.isAuthenticated);
   useNewMessageAlerts(signedIn && canAccess("/inbox"));
+  // The call dock asks for live calls every few seconds: only on a plan that has calling.
+  const hasWhatsappCalling = usePlanFeature("whatsappCalling") === true;
 
   // A section this member was not given, or a page outside a vendor's allow
   // list (the server enforces the real boundary; this is UX so nobody lands on
@@ -120,10 +125,16 @@ export default function AppLayout() {
             immersive && !edgeToEdge && "max-md:pt-[max(16px,env(safe-area-inset-top))]",
           )}
         >
-          {redirectTo ? <Navigate to={redirectTo} replace /> : <Outlet />}
+          {redirectTo ? (
+            <Navigate to={redirectTo} replace />
+          ) : (
+            <PlanFeatureGate feature={planFeatureForPath(location.pathname)}>
+              <Outlet />
+            </PlanFeatureGate>
+          )}
         </main>
         {/* WhatsApp calls ring on every page for members who work the inbox. */}
-        {canAccess("/inbox") && <CallDock />}
+        {canAccess("/inbox") && hasWhatsappCalling && <CallDock />}
       </div>
     </AuthGuard>
   );

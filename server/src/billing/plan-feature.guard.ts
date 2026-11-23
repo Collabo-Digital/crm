@@ -8,7 +8,8 @@ import { REQUIRE_FEATURE_KEY } from './require-feature.decorator';
 
 /**
  * Enforces `@RequireFeature(...)`. Allow-by-default: routes without the
- * decorator are untouched and cost no query.
+ * decorator are untouched and cost no query. The Collabo team is not held to
+ * the plan, as with the read-only lock.
  *
  * The message prefix is matched by the client to show the upgrade prompt,
  * so keep it stable.
@@ -31,6 +32,9 @@ export class PlanFeatureGuard implements CanActivate {
         const user = context.switchToHttp().getRequest<{ user?: JwtPayload }>().user;
         // OrgRequiredGuard answers for a request without a workspace.
         if (!user?.orgId) return true;
+        // The Collabo team, also while logged in as the customer, so support can help on any plan.
+        const isCollaboTeam = user.isSuperAdmin === true || !!user.impersonatedBy;
+        if (isCollaboTeam) return true;
 
         const { features } = await this.entitlements.forOrg(user.orgId);
         if (features[feature]) return true;

@@ -151,6 +151,7 @@ export function usePlanChange(orgId: string) {
       try {
         const scheduledChange = await billingService.verifyPlanChange(payment);
         await queryClient.invalidateQueries({ queryKey: billingKeys.usage(orgId) });
+        await queryClient.invalidateQueries({ queryKey: billingKeys.entitlements(orgId) });
         toast.success(scheduledChange.kind === "UPGRADE" ? "Your plan is upgraded." : "Your plan change is scheduled.");
         break;
       } catch (error) {

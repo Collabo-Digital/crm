@@ -20,12 +20,18 @@ interface LimitRule {
  * on its controller or route.
  */
 export const FEATURES = {
-    // campaigns: { name: 'Campaigns', plans: [BillingPlan.GROWTH, BillingPlan.ADVANCE] },
+    // Broadcasts and segments read each other's data: keep them on the same plans.
+    broadcasts: { name: 'Broadcasts', plans: [BillingPlan.GROWTH, BillingPlan.ADVANCE] },
+    segments: { name: 'Customer segments', plans: [BillingPlan.GROWTH, BillingPlan.ADVANCE] },
+    whatsappCalling: { name: 'WhatsApp calling', plans: [BillingPlan.GROWTH, BillingPlan.ADVANCE] },
+    whatsappGroups: { name: 'WhatsApp groups', plans: [BillingPlan.GROWTH, BillingPlan.ADVANCE] },
 } satisfies Record<string, FeatureRule>;
 
 /** Hard stops per plan. Paid allowances (billed, never blocked) stay in pricing.ts. */
 export const LIMITS = {
     teamMembers: { name: 'team members', max: { BASIC: 5, GROWTH: 10, ADVANCE: null } },
+    // Automations the customer built. The ones Collabo sets up for them do not count.
+    activeAutomations: { name: 'active automations', max: { BASIC: 3, GROWTH: null, ADVANCE: null } },
 } satisfies Record<string, LimitRule>;
 
 export type FeatureKey = keyof typeof FEATURES;

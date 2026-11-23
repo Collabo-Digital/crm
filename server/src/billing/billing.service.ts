@@ -20,7 +20,7 @@ import {
 import { normalizeEmail } from '../common/utils/email.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
-import { UNPAID_SUBSCRIPTION_STATUSES } from './entitlements';
+import { resolveEntitlements, UNPAID_SUBSCRIPTION_STATUSES } from './entitlements';
 import { BILLING_CURRENCIES, BillingCurrency, GST_PERCENT, PLANS, pricingPlan } from './pricing';
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
@@ -86,6 +86,12 @@ const PAID_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
     SubscriptionStatus.AUTHENTICATED,
 ];
 
+/** The plans with what each includes, from the same catalogue the server enforces. Built once: both are fixed per deploy. */
+const PLANS_WITH_ENTITLEMENTS = PLANS.map((planPricing) => {
+    const { features, limits } = resolveEntitlements(planPricing.id, true, null);
+    return { ...planPricing, features, limits };
+});
+
 /** The same day `months` later, or the last day of that month when it is shorter (31 Aug + 6 → 28 Feb). */
 function addMonths(startDate: Date, monthCount: number): Date {
     const shiftedDate = new Date(startDate);
@@ -131,7 +137,7 @@ export class BillingService {
     /** The price list, and which plans can be bought in which currency. */
     plans() {
         return {
-            plans: PLANS,
+            plans: PLANS_WITH_ENTITLEMENTS,
             gstPercent: GST_PERCENT,
             checkout: Object.fromEntries(
                 PLANS.filter((p) => p.selfServe).map((p) => [p.id, BILLING_CURRENCIES.filter((c) => razorpayPlanId(this.config, p.id, c))]),

@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BillingPlan, InviteStatus, Prisma, UserRole } from '@prisma/client';
+import { AutomationStatus, BillingPlan, InviteStatus, Prisma, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -41,12 +41,13 @@ export class EntitlementsService {
 
     /** For the client: the rules, how much of each limit is used, and whether the workspace is read-only. */
     async summary(organizationId: string) {
-        const [entitlements, teamMembers, paymentState] = await Promise.all([
+        const [entitlements, teamMembers, activeAutomations, paymentState] = await Promise.all([
             this.forOrg(organizationId),
             this.seatsTaken(organizationId),
+            this.activeAutomations(organizationId),
             this.paymentState(organizationId),
         ]);
-        return { ...entitlements, used: { teamMembers }, ...paymentState };
+        return { ...entitlements, used: { teamMembers, activeAutomations }, ...paymentState };
     }
 
     /**
@@ -186,6 +187,22 @@ export class EntitlementsService {
         await Promise.all(membersLosingSeat.map((member) => this.redis.deleteSession(member.userId)));
     }
 
+    /**
+     * Refuses when the workspace already runs as many automations as its plan
+     * allows. Call it before one goes live: a publish, or a resume.
+     */
+    async assertCanActivateAutomation(organizationId: string): Promise<void> {
+        const { limits } = await this.forOrg(organizationId);
+        const maxActiveAutomations = limits.activeAutomations;
+        if (maxActiveAutomations === null) return;
+        const activeAutomations = await this.activeAutomations(organizationId);
+        if (activeAutomations >= maxActiveAutomations) {
+            throw new ForbiddenException(
+                `${PLAN_LIMIT_PREFIX} your plan allows ${maxActiveAutomations} ${LIMITS.activeAutomations.name}. Upgrade your plan, or pause one first.`,
+            );
+        }
+    }
+
     /** Collabo team only. Null, or nothing the catalogue knows, clears the workspace's exceptions. */
     async setOverrides(organizationId: string, overrides: unknown): Promise<Entitlements> {
         const cleanedOverrides = cleanOverrides(overrides);
@@ -205,6 +222,13 @@ export class EntitlementsService {
         });
         if (!organization) throw new NotFoundException('Workspace not found.');
         return resolveEntitlements(plan, true, cleanOverrides(organization.entitlementOverrides)).limits.teamMembers;
+    }
+
+    /** Live automations the customer built. Built-in ones (they carry a pack key) are not counted. */
+    private activeAutomations(organizationId: string): Promise<number> {
+        return this.prisma.automation.count({
+            where: { organizationId, status: AutomationStatus.ACTIVE, packKey: null },
+        });
     }
 
     /** Members who work in Collabo, plus invitations to such roles that can still be accepted. */

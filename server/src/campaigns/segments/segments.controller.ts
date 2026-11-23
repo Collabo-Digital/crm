@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/commo
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator';
 import { RequireSection } from '../../auth/decorators/require-section.decorator';
+import { RequireFeature } from '../../billing/require-feature.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { CAMPAIGN_EDITORS, CAMPAIGN_READERS } from '../campaign-roles';
@@ -10,6 +11,7 @@ import { SegmentsService } from './segments.service';
 
 /** Saved audiences built from rules. */
 @Controller('campaigns/segments')
+@RequireFeature('segments')
 @RequireSection('campaigns')
 export class SegmentsController {
     constructor(private readonly segments: SegmentsService) { }

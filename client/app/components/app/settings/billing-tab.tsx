@@ -108,7 +108,9 @@ function UsageMeters({ usage, plan, currency }: { usage: BillingUsage; plan: Pri
   return (
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
       <Meter label="Conversations" used={usage.conversations} allowance={plan?.conversations ?? null} currency={currency} unit="conversations" />
-      <Meter label="WhatsApp calling minutes" used={usage.callingMinutes} allowance={plan?.callingMinutes ?? null} currency={currency} unit="minutes" />
+      {plan?.features?.whatsappCalling !== false && (
+        <Meter label="WhatsApp calling minutes" used={usage.callingMinutes} allowance={plan?.callingMinutes ?? null} currency={currency} unit="minutes" />
+      )}
       <Meter label="Team members" used={usage.members} allowance={plan?.members ?? null} currency={currency} unit="members" />
       {(platformOffered("INSTAGRAM") || usage.instagramAccounts > 0) && (
         <Meter label="Instagram accounts" used={usage.instagramAccounts} allowance={null} currency={currency} unit="accounts" />

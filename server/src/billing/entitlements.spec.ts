@@ -80,6 +80,7 @@ describe('EntitlementsService', () => {
                 findMany: jest.fn().mockResolvedValue(options.openInvitationRows ?? []),
                 updateMany: jest.fn().mockReturnValue('invitations-cancelled'),
             },
+            automation: { count: jest.fn().mockResolvedValue(0) },
             $transaction: jest.fn().mockResolvedValue(undefined),
         };
         const redis = { deleteSession: jest.fn().mockResolvedValue(undefined) };
@@ -145,9 +146,17 @@ describe('EntitlementsService', () => {
         await expect(service.assertSeatAvailable('org_1')).resolves.toBeUndefined();
     });
 
-    it('reports the rules together with the seats in use', async () => {
-        const { service } = build({ activeMembers: 3, openInvitations: 1 });
-        await expect(service.summary('org_1')).resolves.toEqual({ plan: 'BASIC', features: {}, limits: { teamMembers: 5 }, used: { teamMembers: 4 }, isReadOnly: false, subscribeBy: null });
+    it('reports the rules together with what is in use', async () => {
+        const { service, prisma } = build({ activeMembers: 3, openInvitations: 1 });
+        prisma.automation.count.mockResolvedValue(2);
+        await expect(service.summary('org_1')).resolves.toEqual({
+            plan: 'BASIC',
+            features: { broadcasts: false, segments: false, whatsappCalling: false, whatsappGroups: false },
+            limits: { teamMembers: 5, activeAutomations: 3 },
+            used: { teamMembers: 4, activeAutomations: 2 },
+            isReadOnly: false,
+            subscribeBy: null,
+        });
     });
 
     it('stores cleaned exceptions, and clears them when given none', async () => {
@@ -332,6 +341,34 @@ describe('EntitlementsService', () => {
         });
     });
 
+    describe('the active automation limit', () => {
+        const withActiveAutomations = (count: number, organization?: Record<string, unknown>) => {
+            const built = build(organization ? { organization } : {});
+            built.prisma.automation.count.mockResolvedValue(count);
+            return built;
+        };
+
+        it('lets a Basic workspace turn on a third automation, and refuses the fourth', async () => {
+            await expect(withActiveAutomations(2).service.assertCanActivateAutomation('org_1')).resolves.toBeUndefined();
+            await expect(withActiveAutomations(3).service.assertCanActivateAutomation('org_1')).rejects.toThrow('Plan limit reached: your plan allows 3 active automations');
+        });
+
+        it('counts only live automations the customer built', async () => {
+            const { service, prisma } = withActiveAutomations(1);
+            await service.assertCanActivateAutomation('org_1');
+            expect(prisma.automation.count).toHaveBeenCalledWith({
+                where: { organizationId: 'org_1', status: 'ACTIVE', packKey: null },
+            });
+        });
+
+        it('has no limit on Growth, nor for a workspace that never subscribed', async () => {
+            const growth = withActiveAutomations(50, { billingPlan: BillingPlan.GROWTH, externalSubscriptionId: 'sub_1', entitlementOverrides: null });
+            await expect(growth.service.assertCanActivateAutomation('org_1')).resolves.toBeUndefined();
+            const neverSubscribed = withActiveAutomations(50, { billingPlan: BillingPlan.BASIC, externalSubscriptionId: null, entitlementOverrides: null });
+            await expect(neverSubscribed.service.assertCanActivateAutomation('org_1')).resolves.toBeUndefined();
+        });
+    });
+
     it('says so when the workspace does not exist', async () => {
         const { service } = build({ organization: null });
         await expect(service.forOrg('org_missing')).rejects.toThrow('Workspace not found');
@@ -368,6 +405,36 @@ describe('PlanFeatureGuard', () => {
         const { guard, entitlements } = build('someFeature', {});
         await expect(guard.canActivate(contextFor({}))).resolves.toBe(true);
         expect(entitlements.forOrg).not.toHaveBeenCalled();
+    });
+
+    it('refuses a feature the plan lacks, naming it for the upgrade prompt', async () => {
+        const { guard } = build('broadcasts', { broadcasts: false });
+        await expect(guard.canActivate(contextFor({ orgId: 'org_1' }))).rejects.toThrow('Plan upgrade required: Broadcasts');
+    });
+
+    it.each([
+        ['a super admin', { orgId: 'org_1', isSuperAdmin: true }],
+        ['a super admin logged in as the customer', { orgId: 'org_1', impersonatedBy: 'admin_1' }],
+    ])('does not hold %s to the plan, and asks nothing', async (_caseName, user) => {
+        const { guard, entitlements } = build('broadcasts', { broadcasts: false });
+        await expect(guard.canActivate(contextFor(user))).resolves.toBe(true);
+        expect(entitlements.forOrg).not.toHaveBeenCalled();
+    });
+});
+
+describe('the plan features', () => {
+    it.each(['broadcasts', 'segments', 'whatsappCalling', 'whatsappGroups'] as const)('puts %s on Growth and Enterprise, not Basic', (feature) => {
+        expect(resolveEntitlements(BillingPlan.BASIC, true, null).features[feature]).toBe(false);
+        expect(resolveEntitlements(BillingPlan.GROWTH, true, null).features[feature]).toBe(true);
+        expect(resolveEntitlements(BillingPlan.ADVANCE, true, null).features[feature]).toBe(true);
+    });
+
+    it('keeps every feature open for a workspace that never subscribed', () => {
+        expect(Object.values(resolveEntitlements(BillingPlan.BASIC, false, null).features).every(Boolean)).toBe(true);
+    });
+
+    it('lets one workspace have a feature its plan lacks', () => {
+        expect(resolveEntitlements(BillingPlan.BASIC, true, { features: { broadcasts: true } }).features.broadcasts).toBe(true);
     });
 });
 

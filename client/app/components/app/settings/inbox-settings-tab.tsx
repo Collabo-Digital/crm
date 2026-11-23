@@ -22,6 +22,7 @@ import { PRESENCE_DOT, PRESENCE_LABEL } from "~/lib/inbox-format";
 import { cn } from "~/lib/utils";
 import type { InboxShareScope, InboxTeam, QuickReply, QuickReplyAttachment } from "~/types/api";
 import { messagingChannelWords } from "~/lib/channel-providers";
+import { usePlanFeature } from "~/hooks/use-billing";
 
 const SCOPE_LABEL: Record<InboxShareScope, string> = {
   ORGANIZATION: "Everyone",
@@ -261,6 +262,7 @@ export function InboxSettingsTab() {
   const [editingTeam, setEditingTeam] = useState<InboxTeam | null | "new">(null);
   const [editingReply, setEditingReply] = useState<QuickReply | null | "new">(null);
   const canManage = !!me?.access.canManage;
+  const hasWhatsappCalling = usePlanFeature("whatsappCalling") === true;
   const canReply = !!me?.access.canReply;
   const teamRefs = teams.map((t) => ({ id: t.id, name: t.name }));
 
@@ -273,7 +275,7 @@ export function InboxSettingsTab() {
 
       <InboxRulesSection canManage={canManage} members={members.map((m) => ({ id: m.id, name: m.name }))} teams={teamRefs} />
 
-      {canManage && <CallingCard />}
+      {canManage && hasWhatsappCalling && <CallingCard />}
 
       <SectionCard
         title="Teams"

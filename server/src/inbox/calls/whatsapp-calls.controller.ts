@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequireSection } from '../../auth/decorators/require-section.decorator';
+import { RequireFeature } from '../../billing/require-feature.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { InboxService } from '../inbox.service';
@@ -14,6 +15,7 @@ const CALLERS = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.AGEN
 
 /** WhatsApp calls in the browser: signalling for WebRTC between a teammate and WhatsApp. */
 @Controller('inbox')
+@RequireFeature('whatsappCalling')
 @RequireSection('chat')
 @Roles(...CALLERS)
 export class WhatsAppCallsController {

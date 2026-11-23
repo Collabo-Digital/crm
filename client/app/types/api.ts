@@ -105,7 +105,13 @@ export interface PricingPlan {
   callingMinutes: PlanAllowance;
   /** Each connected Instagram account, a month. Null: included. */
   instagram: Money | null;
+  /** What the plan includes, and its limits (null: unlimited). Optional: an older server does not send them. */
+  features?: Partial<Record<PlanFeature, boolean>>;
+  limits?: { teamMembers: number | null; activeAutomations: number | null };
 }
+
+/** A part of the product some plans do not include. The keys are the server's FEATURES. */
+export type PlanFeature = "broadcasts" | "segments" | "whatsappCalling" | "whatsappGroups";
 
 /** Response from GET /billing/plans. */
 export interface BillingPlansResponse {
@@ -182,9 +188,9 @@ export interface BillingUsageSummary {
 /** Response from GET /billing/entitlements: what the workspace's plan allows, and how much is used. A null limit is unlimited. */
 export interface Entitlements {
   plan: BillingPlan;
-  features: Record<string, boolean>;
-  limits: { teamMembers: number | null };
-  used: { teamMembers: number };
+  features: Partial<Record<PlanFeature, boolean>>;
+  limits: { teamMembers: number | null; activeAutomations: number | null };
+  used: { teamMembers: number; activeAutomations: number };
   /** No plan pays for the workspace (subscription ended or failed, or its subscribe-by date passed): it can be read, not changed, until its owner subscribes. */
   isReadOnly: boolean;
   /** A workspace that has never subscribed must choose a plan by this date. Null: no deadline, or subscribed. */
