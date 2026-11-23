@@ -15,11 +15,12 @@ import { UsageBillingService } from './usage-billing.service';
 import { UsageMeter } from './usage-meter';
 import { UsageService } from './usage.service';
 import { RazorpayWebhookController } from './webhooks/razorpay-webhook.controller';
+import { SubscribeByReminders } from './subscribe-by-reminders';
 
 @Module({
     imports: [ConfigModule, PrismaModule],
     controllers: [BillingController, BillingUsageController, RazorpayWebhookController, PlanChangeController, EntitlementsController],
-    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService, PlanChangeService, EntitlementsService],
+    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService, PlanChangeService, EntitlementsService, SubscribeByReminders],
     exports: [BillingService, UsageMeter, EntitlementsService],
 })
 export class BillingModule { }

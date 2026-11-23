@@ -76,7 +76,7 @@ export class EntitlementsService {
         const subscribeBy = new Date(Date.now() + SUBSCRIBE_BY_DAYS * DAY_MS);
         const { count: workspacesGivenADate } = await this.prisma.organization.updateMany({
             where: { externalSubscriptionId: null, subscribeBy: null, deletedAt: null },
-            data: { subscribeBy },
+            data: { subscribeBy, subscribeByReminderDays: null },
         });
         return { subscribeBy, workspacesGivenADate };
     }
@@ -85,7 +85,8 @@ export class EntitlementsService {
     async setSubscribeBy(organizationId: string, subscribeBy: Date | null): Promise<{ subscribeBy: Date | null }> {
         const { count: workspacesUpdated } = await this.prisma.organization.updateMany({
             where: { id: organizationId },
-            data: { subscribeBy },
+            // The reminders start again for the new date.
+            data: { subscribeBy, subscribeByReminderDays: null },
         });
         if (workspacesUpdated === 0) throw new NotFoundException('Workspace not found.');
         return { subscribeBy };

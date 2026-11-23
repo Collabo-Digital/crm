@@ -314,7 +314,7 @@ describe('EntitlementsService', () => {
             expect(countdown.subscribeBy.getTime()).toBeLessThan(startedAt + 30 * DAY_MS + 5_000);
             expect(prisma.organization.updateMany).toHaveBeenCalledWith({
                 where: { externalSubscriptionId: null, subscribeBy: null, deletedAt: null },
-                data: { subscribeBy: countdown.subscribeBy },
+                data: { subscribeBy: countdown.subscribeBy, subscribeByReminderDays: null },
             });
         });
 
@@ -330,9 +330,9 @@ describe('EntitlementsService', () => {
             const newDate = new Date('2027-01-31T00:00:00.000Z');
 
             await expect(service.setSubscribeBy('org_1', newDate)).resolves.toEqual({ subscribeBy: newDate });
-            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: newDate } });
+            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: newDate, subscribeByReminderDays: null } });
             await expect(service.setSubscribeBy('org_1', null)).resolves.toEqual({ subscribeBy: null });
-            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: null } });
+            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: null, subscribeByReminderDays: null } });
         });
 
         it('says so when the workspace to change does not exist', async () => {

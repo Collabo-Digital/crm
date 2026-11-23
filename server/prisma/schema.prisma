@@ -334,6 +334,8 @@ model Organization {
   entitlementOverrides   Json?               @map("entitlement_overrides") @db.JsonB
   /// A workspace that has never subscribed must choose a plan by this date, or it becomes read-only. Null: no deadline.
   subscribeBy            DateTime?           @map("subscribe_by")
+  /// The last subscribe-by reminder emailed to the owner, in days before the date (14, 3 or 1). Null: none yet for this date.
+  subscribeByReminderDays Int?               @map("subscribe_by_reminder_days")
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
   lowStockThreshold      Int                 @default(10) @map("low_stock_threshold")

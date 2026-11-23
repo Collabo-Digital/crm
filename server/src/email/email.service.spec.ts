@@ -105,3 +105,64 @@ describe('EmailService — user-supplied names are escaped in invitation HTML', 
         expect(html()).not.toMatch(/<a href="https:\/\/evil|<b>Invitee|<i>Inviter/);
     });
 });
+
+describe('EmailService.sendSubscribeByReminder', () => {
+    const createTransport = nodemailer.createTransport as jest.Mock;
+    const subscribeBy = new Date('2026-12-23T18:29:59.000Z');
+
+    function build(sendMail: jest.Mock) {
+        createTransport.mockReturnValueOnce({ verify: jest.fn(), sendMail });
+        const values: Record<string, unknown> = {
+            nodeEnv: 'production',
+            frontendUrl: 'https://app.example.test',
+            'smtp.host': 'smtp.example.test',
+            'smtp.port': 587,
+            'smtp.secure': false,
+            'smtp.user': 'user',
+            'smtp.pass': 'pass',
+            'smtp.fromEmail': 'noreply@example.test',
+            'smtp.fromName': 'Test',
+        };
+        return new EmailService({ get: (key: string) => values[key] } as never);
+    }
+    const sentMail = (sendMail: jest.Mock) => (sendMail.mock.calls as Array<[{ to: string; subject: string; html: string }]>)[0][0];
+
+    it.each([
+        [14, 'Choose a plan for ZZ <Shop> by 23 Dec 2026'],
+        [3, '3 days left to choose a plan for ZZ <Shop>'],
+        [1, 'Last day to choose a plan for ZZ <Shop>'],
+    ])('with %i days left, says so in the subject', async (daysLeft, subject) => {
+        const sendMail = jest.fn().mockResolvedValue(undefined);
+        const isSent = await build(sendMail).sendSubscribeByReminder({ to: 'owner@example.test', workspaceName: 'ZZ <Shop>', subscribeBy, daysLeft, timeZone: 'UTC' });
+
+        expect(isSent).toBe(true);
+        expect(sentMail(sendMail)).toMatchObject({ to: 'owner@example.test', subject });
+        expect(sentMail(sendMail).html).toContain('https://app.example.test/settings/billing');
+        expect(sentMail(sendMail).html).toContain('ZZ &lt;Shop&gt;');
+    });
+
+    it('shows the date in the workspace’s own time zone', async () => {
+        const sendMail = jest.fn().mockResolvedValue(undefined);
+        await build(sendMail).sendSubscribeByReminder({ to: 'o@example.test', workspaceName: 'Shop', subscribeBy, daysLeft: 14, timeZone: 'Asia/Kolkata' });
+        // 18:29 UTC on the 23rd is still the 23rd in India; in Tokyo it is already the 24th.
+        expect(sentMail(sendMail).subject).toContain('23 Dec 2026');
+
+        const tokyoMail = jest.fn().mockResolvedValue(undefined);
+        await build(tokyoMail).sendSubscribeByReminder({ to: 'o@example.test', workspaceName: 'Shop', subscribeBy, daysLeft: 14, timeZone: 'Asia/Tokyo' });
+        expect(sentMail(tokyoMail).subject).toContain('24 Dec 2026');
+    });
+
+    it('falls back to UTC for a time zone that does not exist', async () => {
+        const sendMail = jest.fn().mockResolvedValue(undefined);
+        await build(sendMail).sendSubscribeByReminder({ to: 'o@example.test', workspaceName: 'Shop', subscribeBy, daysLeft: 14, timeZone: 'Not/AZone' });
+        expect(sentMail(sendMail).subject).toContain('23 Dec 2026');
+    });
+
+    it('says when the email did not go, after one retry', async () => {
+        const sendMail = jest.fn().mockRejectedValue(new Error('smtp down'));
+        const isSent = await build(sendMail).sendSubscribeByReminder({ to: 'o@example.test', workspaceName: 'Shop', subscribeBy, daysLeft: 3, timeZone: 'UTC' });
+
+        expect(isSent).toBe(false);
+        expect(sendMail).toHaveBeenCalledTimes(2);
+    });
+});
