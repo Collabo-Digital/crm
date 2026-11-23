@@ -185,8 +185,10 @@ export interface Entitlements {
   features: Record<string, boolean>;
   limits: { teamMembers: number | null };
   used: { teamMembers: number };
-  /** The subscription ended or its payment failed: the workspace can be read, not changed, until its owner subscribes again. */
+  /** No plan pays for the workspace (subscription ended or failed, or its subscribe-by date passed): it can be read, not changed, until its owner subscribes. */
   isReadOnly: boolean;
+  /** A workspace that has never subscribed must choose a plan by this date. Null: no deadline, or subscribed. */
+  subscribeBy: string | null;
 }
 
 /** KEEP: stay on the current plan after a downgrade was scheduled. */

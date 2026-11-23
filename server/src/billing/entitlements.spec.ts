@@ -57,6 +57,7 @@ describe('EntitlementsService', () => {
             seatedMembers?: Array<Record<string, unknown>>;
             openInvitationRows?: Array<{ id: string }>;
             isPaywallOn?: boolean;
+            workspaceWithADate?: { id: string } | null;
         } = {},
     ) {
         const organization =
@@ -66,6 +67,7 @@ describe('EntitlementsService', () => {
         const prisma = {
             organization: {
                 findUnique: jest.fn().mockResolvedValue(organization),
+                findFirst: jest.fn().mockResolvedValue(options.workspaceWithADate ?? null),
                 updateMany: jest.fn().mockResolvedValue({ count: organization ? 1 : 0 }),
             },
             organizationMember: {
@@ -145,7 +147,7 @@ describe('EntitlementsService', () => {
 
     it('reports the rules together with the seats in use', async () => {
         const { service } = build({ activeMembers: 3, openInvitations: 1 });
-        await expect(service.summary('org_1')).resolves.toEqual({ plan: 'BASIC', features: {}, limits: { teamMembers: 5 }, used: { teamMembers: 4 }, isReadOnly: false });
+        await expect(service.summary('org_1')).resolves.toEqual({ plan: 'BASIC', features: {}, limits: { teamMembers: 5 }, used: { teamMembers: 4 }, isReadOnly: false, subscribeBy: null });
     });
 
     it('stores cleaned exceptions, and clears them when given none', async () => {
@@ -242,6 +244,92 @@ describe('EntitlementsService', () => {
         });
         await expect(service.isReadOnly('org_1')).resolves.toBe(false);
         expect(prisma.organization.findUnique).not.toHaveBeenCalled();
+    });
+
+    describe('a workspace that has never subscribed', () => {
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const neverSubscribed = (subscribeBy: Date | null) => ({
+            billingPlan: BillingPlan.BASIC,
+            externalSubscriptionId: null,
+            subscriptionStatus: null,
+            entitlementOverrides: null,
+            subscribeBy,
+        });
+
+        it('stays open until its subscribe-by date, and is told the date', async () => {
+            const nextWeek = new Date(Date.now() + 7 * DAY_MS);
+            const { service } = build({ organization: neverSubscribed(nextWeek) });
+
+            await expect(service.isReadOnly('org_1')).resolves.toBe(false);
+            await expect(service.summary('org_1')).resolves.toMatchObject({ isReadOnly: false, subscribeBy: nextWeek });
+        });
+
+        it('is read-only once the date has passed', async () => {
+            const yesterday = new Date(Date.now() - DAY_MS);
+            const { service } = build({ organization: neverSubscribed(yesterday) });
+
+            await expect(service.isReadOnly('org_1')).resolves.toBe(true);
+            await expect(service.summary('org_1')).resolves.toMatchObject({ isReadOnly: true, subscribeBy: yesterday });
+        });
+
+        it('has no deadline when it has no date', async () => {
+            const { service } = build({ organization: neverSubscribed(null) });
+            await expect(service.summary('org_1')).resolves.toMatchObject({ isReadOnly: false, subscribeBy: null });
+        });
+
+        it('is not held to the date while the paywall is off', async () => {
+            const { service } = build({ organization: neverSubscribed(new Date(Date.now() - DAY_MS)), isPaywallOn: false });
+            await expect(service.summary('org_1')).resolves.toMatchObject({ isReadOnly: false, subscribeBy: null });
+        });
+
+        it('follows its subscription, not an old date, once it has subscribed', async () => {
+            const { service } = build({
+                organization: { ...neverSubscribed(new Date(Date.now() - DAY_MS)), externalSubscriptionId: 'sub_1', subscriptionStatus: 'ACTIVE' },
+            });
+            await expect(service.summary('org_1')).resolves.toMatchObject({ isReadOnly: false, subscribeBy: null });
+        });
+    });
+
+    describe('the subscribe-by countdown', () => {
+        const DAY_MS = 24 * 60 * 60 * 1000;
+
+        it('gives every workspace that never subscribed 30 days from now', async () => {
+            const { service, prisma } = build();
+            prisma.organization.updateMany.mockResolvedValue({ count: 12 });
+            const startedAt = Date.now();
+
+            const countdown = await service.startSubscribeByCountdown();
+
+            expect(countdown.workspacesGivenADate).toBe(12);
+            expect(countdown.subscribeBy.getTime()).toBeGreaterThanOrEqual(startedAt + 30 * DAY_MS);
+            expect(countdown.subscribeBy.getTime()).toBeLessThan(startedAt + 30 * DAY_MS + 5_000);
+            expect(prisma.organization.updateMany).toHaveBeenCalledWith({
+                where: { externalSubscriptionId: null, subscribeBy: null, deletedAt: null },
+                data: { subscribeBy: countdown.subscribeBy },
+            });
+        });
+
+        it('cannot be started twice, so a workspace kept free is not given a deadline again', async () => {
+            const { service, prisma } = build({ workspaceWithADate: { id: 'org_2' } });
+
+            await expect(service.startSubscribeByCountdown()).rejects.toThrow('already been started');
+            expect(prisma.organization.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('moves one workspace\u2019s date, or clears it', async () => {
+            const { service, prisma } = build();
+            const newDate = new Date('2027-01-31T00:00:00.000Z');
+
+            await expect(service.setSubscribeBy('org_1', newDate)).resolves.toEqual({ subscribeBy: newDate });
+            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: newDate } });
+            await expect(service.setSubscribeBy('org_1', null)).resolves.toEqual({ subscribeBy: null });
+            expect(prisma.organization.updateMany).toHaveBeenLastCalledWith({ where: { id: 'org_1' }, data: { subscribeBy: null } });
+        });
+
+        it('says so when the workspace to change does not exist', async () => {
+            const { service } = build({ organization: null });
+            await expect(service.setSubscribeBy('org_missing', null)).rejects.toThrow('Workspace not found');
+        });
     });
 
     it('says so when the workspace does not exist', async () => {

@@ -48,6 +48,9 @@ export const PLAN_UPGRADE_PREFIX = 'Plan upgrade required:';
 export const PLAN_LIMIT_PREFIX = 'Plan limit reached:';
 export const READ_ONLY_PREFIX = 'Workspace is read-only:';
 
+/** How long a workspace made before the paywall has to choose a plan, counted from the day the countdown is started. */
+export const SUBSCRIBE_BY_DAYS = 30;
+
 /**
  * A subscription that no longer pays for its workspace: it ended, or Razorpay
  * gave up charging it. The workspace is read-only until its owner subscribes again.

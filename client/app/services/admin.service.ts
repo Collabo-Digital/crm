@@ -29,6 +29,8 @@ export interface AdminUserMembership {
     currentPeriodEnd: string | null;
     /** Free months: the date of the first charge. */
     trialEndsAt: string | null;
+    /** A workspace that never subscribed must choose a plan by this date, or it becomes read-only. Null: no deadline, or subscribed. */
+    subscribeBy: string | null;
     /** A subscription Razorpay may still charge: the one Cancel subscription ends. */
     hasLiveSubscription: boolean;
 }
@@ -108,6 +110,12 @@ export const adminService = {
         apiClient.post<{ ok: true }>(`/admin/users/${userId}/force-logout`, {}).then((r) => r.data),
 
     /** Ends a workspace's subscription now. No refund; the workspace keeps working. */
+    /** Move a workspace's subscribe-by date (an ISO date), or clear it with null so the workspace has no deadline. */
+    setSubscribeBy: (organizationId: string, subscribeBy: string | null) =>
+        apiClient
+            .put<{ subscribeBy: string | null }>(`/billing/organizations/${organizationId}/subscribe-by`, { subscribeBy })
+            .then((r) => r.data),
+
     cancelSubscription: (organizationId: string) =>
         apiClient
             .post<{ cancelled: true }>(`/billing/organizations/${organizationId}/cancel-subscription`, {})

@@ -125,3 +125,16 @@ export function useCancelSubscriptionMutation(userId: string) {
         onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
     });
 }
+
+/** Move the subscribe-by date of one of the user's workspaces, or clear it, then reload the user so the row updates. */
+export function useSetSubscribeByMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ organizationId, subscribeBy }: { organizationId: string; subscribeBy: string | null }) =>
+            adminService.setSubscribeBy(organizationId, subscribeBy),
+        onSuccess: ({ subscribeBy }) =>
+            toast.success(subscribeBy ? "Subscribe-by date saved." : "This workspace has no deadline now."),
+        onError: (error) => handleMutationError(error, "The date could not be saved."),
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}

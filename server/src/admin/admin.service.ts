@@ -112,6 +112,8 @@ export class AdminService {
                     subscriptionStatus: organization.subscriptionStatus,
                     currentPeriodEnd: organization.currentPeriodEnd,
                     trialEndsAt: organization.trialEndsAt,
+                    // A workspace that never subscribed must choose a plan by this date; null: no deadline.
+                    subscribeBy: organization.externalSubscriptionId ? null : organization.subscribeBy,
                     hasLiveSubscription:
                         !!organization.externalSubscriptionId &&
                         !!organization.subscriptionStatus &&

@@ -1,11 +1,21 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BillingPlan, InviteStatus, Prisma, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { cleanOverrides, Entitlements, LIMITS, PLAN_LIMIT_PREFIX, resolveEntitlements, UNPAID_SUBSCRIPTION_STATUSES } from './entitlements';
+import {
+    cleanOverrides,
+    Entitlements,
+    LIMITS,
+    PLAN_LIMIT_PREFIX,
+    resolveEntitlements,
+    SUBSCRIBE_BY_DAYS,
+    UNPAID_SUBSCRIPTION_STATUSES,
+} from './entitlements';
 import { BILLED_ROLES } from './usage.service';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class EntitlementsService {
@@ -31,31 +41,75 @@ export class EntitlementsService {
 
     /** For the client: the rules, how much of each limit is used, and whether the workspace is read-only. */
     async summary(organizationId: string) {
-        const [entitlements, teamMembers, isReadOnly] = await Promise.all([
+        const [entitlements, teamMembers, paymentState] = await Promise.all([
             this.forOrg(organizationId),
             this.seatsTaken(organizationId),
-            this.isReadOnly(organizationId),
+            this.paymentState(organizationId),
         ]);
-        return { ...entitlements, used: { teamMembers }, isReadOnly };
+        return { ...entitlements, used: { teamMembers }, ...paymentState };
     }
 
     /**
-     * True when the workspace's subscription no longer pays for it: nothing in
-     * the workspace may then be changed or sent until its owner subscribes
-     * again. Never while the paywall is off, and never for a workspace that has
-     * not subscribed yet.
+     * True when nothing in the workspace may be changed or sent until its owner
+     * subscribes: its subscription no longer pays for it, or it never subscribed
+     * and its subscribe-by date has passed. Never while the paywall is off.
      */
     async isReadOnly(organizationId: string): Promise<boolean> {
-        if (this.config.get<boolean>('billing.required') !== true) return false;
+        return (await this.paymentState(organizationId)).isReadOnly;
+    }
+
+    /**
+     * Collabo team only, once, on the day the paywall goes live: every workspace
+     * that has never subscribed gets `SUBSCRIBE_BY_DAYS` to choose a plan.
+     * Refused once any workspace has a date, so a second press cannot put a
+     * deadline back on a workspace whose date was cleared to keep it free.
+     */
+    async startSubscribeByCountdown(): Promise<{ subscribeBy: Date; workspacesGivenADate: number }> {
+        const workspaceWithADate = await this.prisma.organization.findFirst({
+            where: { subscribeBy: { not: null }, deletedAt: null },
+            select: { id: true },
+        });
+        if (workspaceWithADate) {
+            throw new ConflictException('The countdown has already been started. Change the date of one workspace at a time instead.');
+        }
+        const subscribeBy = new Date(Date.now() + SUBSCRIBE_BY_DAYS * DAY_MS);
+        const { count: workspacesGivenADate } = await this.prisma.organization.updateMany({
+            where: { externalSubscriptionId: null, subscribeBy: null, deletedAt: null },
+            data: { subscribeBy },
+        });
+        return { subscribeBy, workspacesGivenADate };
+    }
+
+    /** Collabo team only: move one workspace's subscribe-by date, or clear it (null) so the workspace has no deadline. */
+    async setSubscribeBy(organizationId: string, subscribeBy: Date | null): Promise<{ subscribeBy: Date | null }> {
+        const { count: workspacesUpdated } = await this.prisma.organization.updateMany({
+            where: { id: organizationId },
+            data: { subscribeBy },
+        });
+        if (workspacesUpdated === 0) throw new NotFoundException('Workspace not found.');
+        return { subscribeBy };
+    }
+
+    /**
+     * Whether the workspace is read-only, and the date a workspace that has
+     * never subscribed must choose a plan by (null: no deadline, or subscribed).
+     */
+    private async paymentState(organizationId: string): Promise<{ isReadOnly: boolean; subscribeBy: Date | null }> {
+        if (this.config.get<boolean>('billing.required') !== true) return { isReadOnly: false, subscribeBy: null };
         const organization = await this.prisma.organization.findUnique({
             where: { id: organizationId },
-            select: { externalSubscriptionId: true, subscriptionStatus: true },
+            select: { externalSubscriptionId: true, subscriptionStatus: true, subscribeBy: true },
         });
-        return (
-            !!organization?.externalSubscriptionId &&
-            !!organization.subscriptionStatus &&
-            UNPAID_SUBSCRIPTION_STATUSES.includes(organization.subscriptionStatus)
-        );
+        if (!organization) return { isReadOnly: false, subscribeBy: null };
+
+        if (!organization.externalSubscriptionId) {
+            // Never subscribed: open until its subscribe-by date, if it has one.
+            const subscribeBy = organization.subscribeBy;
+            return { isReadOnly: !!subscribeBy && subscribeBy <= new Date(), subscribeBy };
+        }
+        const isSubscriptionUnpaid =
+            !!organization.subscriptionStatus && UNPAID_SUBSCRIPTION_STATUSES.includes(organization.subscriptionStatus);
+        return { isReadOnly: isSubscriptionUnpaid, subscribeBy: null };
     }
 
     /**

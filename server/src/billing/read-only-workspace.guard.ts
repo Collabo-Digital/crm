@@ -11,9 +11,10 @@ import { EntitlementsService } from './entitlements.service';
 const READING_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
 /**
- * A workspace whose subscription no longer pays for it is read-only: its
- * people can still sign in, see everything and reach Billing to pay, but every
- * request that changes something is refused.
+ * A workspace whose subscription no longer pays for it, or that never
+ * subscribed and is past its subscribe-by date, is read-only: its people can
+ * still sign in, see everything and reach Billing to pay, but every request
+ * that changes something is refused.
  *
  * Not refused:
  *   - reading (GET);
@@ -52,7 +53,7 @@ export class ReadOnlyWorkspaceGuard implements CanActivate {
         const workspaceBeingChanged = request.params?.orgId ?? user.orgId;
         if (!(await this.entitlements.isReadOnly(workspaceBeingChanged))) return true;
         throw new ForbiddenException(
-            `${READ_ONLY_PREFIX} this workspace's plan has ended, so nothing can be changed. Its owner can choose a plan in Settings › Billing.`,
+            `${READ_ONLY_PREFIX} this workspace has no active plan, so nothing can be changed. Its owner can choose a plan in Settings › Billing.`,
         );
     }
 }

@@ -15,6 +15,7 @@ import {
     useAdminUserDetail,
     useCancelSubscriptionMutation,
     useImpersonate,
+    useSetSubscribeByMutation,
     useUserModerationMutations,
 } from "~/hooks/use-admin-queries";
 import { formatDate } from "~/lib/format-date";
@@ -39,6 +40,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Input } from "~/components/ui/input";
 import { EmptyState } from "~/components/app/empty-state";
 
 export function meta() {
@@ -86,7 +88,9 @@ const PLAN_NAME: Record<AdminUserMembership["billingPlan"], string> = {
 
 /** One line on what the workspace pays for: "Growth · renews 18 Dec 2026", or that it pays for nothing. */
 function billingLine(membership: AdminUserMembership): string {
-    if (!membership.subscriptionStatus) return "No subscription";
+    if (!membership.subscriptionStatus) {
+        return membership.subscribeBy ? `No subscription · must choose a plan by ${formatDate(membership.subscribeBy)}` : "No subscription · no deadline";
+    }
     const planName = PLAN_NAME[membership.billingPlan];
     if (!membership.hasLiveSubscription) return `${planName} · subscription ended`;
     const isInFreeMonths = !!membership.trialEndsAt && new Date(membership.trialEndsAt).getTime() > Date.now();
@@ -115,6 +119,26 @@ export default function UserDetailPage() {
     const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
     const cancelSubscription = useCancelSubscriptionMutation(userId);
     const [membershipToCancel, setMembershipToCancel] = useState<AdminUserMembership | null>(null);
+    // A workspace that never subscribed: the date it must choose a plan by.
+    const setSubscribeBy = useSetSubscribeByMutation(userId);
+    const [membershipToSetDateFor, setMembershipToSetDateFor] = useState<AdminUserMembership | null>(null);
+    const [typedSubscribeByDate, setTypedSubscribeByDate] = useState("");
+
+    function openSubscribeByDialog(membership: AdminUserMembership) {
+        // The date field speaks YYYY-MM-DD in the browser's own time zone.
+        setTypedSubscribeByDate(membership.subscribeBy ? new Date(membership.subscribeBy).toLocaleDateString("en-CA") : "");
+        setMembershipToSetDateFor(membership);
+    }
+
+    function saveSubscribeBy(subscribeByDate: string | null) {
+        if (!membershipToSetDateFor) return;
+        setSubscribeBy.mutate({
+            organizationId: membershipToSetDateFor.organizationId,
+            // The workspace has until the end of that day.
+            subscribeBy: subscribeByDate ? new Date(`${subscribeByDate}T23:59:59`).toISOString() : null,
+        });
+        setMembershipToSetDateFor(null);
+    }
 
     if (!me?.isSuperAdmin || impersonatedBy) {
         return (
@@ -315,6 +339,16 @@ export default function UserDetailPage() {
                                             Cancel subscription
                                         </Button>
                                     )}
+                                    {!membership.subscriptionStatus && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={setSubscribeBy.isPending}
+                                            onClick={() => openSubscribeByDialog(membership)}
+                                        >
+                                            Subscribe-by date
+                                        </Button>
+                                    )}
                                     <Badge variant="outline">{membership.role}</Badge>
                                     {!membership.isActive && (
                                         <Badge variant="secondary" className="text-[10px]">
@@ -383,6 +417,42 @@ export default function UserDetailPage() {
                                     {moderation[confirm].isPending
                                         ? "Working..."
                                         : CONFIRM_LABELS[confirm].cta}
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={!!membershipToSetDateFor} onOpenChange={(open) => !open && setMembershipToSetDateFor(null)}>
+                <DialogContent>
+                    {membershipToSetDateFor && (
+                        <>
+                            <DialogHeader>
+                                <DialogTitle>Subscribe-by date for {membershipToSetDateFor.orgName}</DialogTitle>
+                                <DialogDescription>
+                                    This workspace has not subscribed. Until this date its owner and admins see a
+                                    reminder; after it the workspace is read-only until its owner chooses a plan.
+                                    With no deadline it stays open and sees no reminder.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <Input
+                                type="date"
+                                value={typedSubscribeByDate}
+                                onChange={(event) => setTypedSubscribeByDate(event.target.value)}
+                                aria-label="Subscribe-by date"
+                            />
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setMembershipToSetDateFor(null)}>
+                                    Cancel
+                                </Button>
+                                {membershipToSetDateFor.subscribeBy && (
+                                    <Button variant="outline" onClick={() => saveSubscribeBy(null)}>
+                                        No deadline
+                                    </Button>
+                                )}
+                                <Button disabled={!typedSubscribeByDate} onClick={() => saveSubscribeBy(typedSubscribeByDate)}>
+                                    Save date
                                 </Button>
                             </DialogFooter>
                         </>

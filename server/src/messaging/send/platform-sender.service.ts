@@ -128,8 +128,8 @@ const isUniqueViolation = (err: unknown) =>
 export const UNCONFIRMED_SEND =
     'We could not confirm this message was sent, so it was not sent again automatically. It may still have reached the customer.';
 
-/** A message held back because the workspace's subscription no longer pays for it, as the merchant reads it. */
-export const READ_ONLY_SEND = 'Not sent: this workspace’s plan has ended. Choose a plan in Settings → Billing to send messages again.';
+/** A message held back because the workspace is read-only (no plan pays for it), as the merchant reads it. */
+export const READ_ONLY_SEND = 'Not sent: this workspace has no active plan. Choose a plan in Settings → Billing to send messages again.';
 
 /// Connection errors raised before anything was sent.
 const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);

@@ -11,6 +11,7 @@ import { EntitlementsService } from './entitlements.service';
 import { RazorpayService } from './razorpay.service';
 import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
 import { SetEntitlementOverridesDto } from './dto/set-entitlement-overrides.dto';
+import { SetSubscribeByDto } from './dto/set-subscribe-by.dto';
 import { StartOnboardingCheckoutDto } from './dto/start-onboarding-checkout.dto';
 import { SubscribeWorkspaceDto } from './dto/subscribe-workspace.dto';
 import { VerifyOnboardingCheckoutDto } from './dto/verify-onboarding-checkout.dto';
@@ -107,6 +108,20 @@ export class BillingController {
     @SuperAdmin()
     cancelSubscriptionAsAdmin(@CurrentUser() adminUser: JwtPayload, @Param('organizationId') organizationId: string) {
         return this.billing.cancelSubscriptionAsAdmin(organizationId, adminUser.sub);
+    }
+
+    /** Collabo team only, once, on go-live day: every workspace that never subscribed gets 30 days to choose a plan. */
+    @Post('subscribe-by/start')
+    @SuperAdmin()
+    startSubscribeByCountdown() {
+        return this.entitlements.startSubscribeByCountdown();
+    }
+
+    /** Collabo team only: move one workspace's subscribe-by date, or send null so it has no deadline. */
+    @Put('organizations/:organizationId/subscribe-by')
+    @SuperAdmin()
+    setSubscribeBy(@Param('organizationId') organizationId: string, @Body() dto: SetSubscribeByDto) {
+        return this.entitlements.setSubscribeBy(organizationId, dto.subscribeBy === null ? null : new Date(dto.subscribeBy));
     }
 
     /** Collabo team only: one workspace's exceptions to its plan. Send null to clear them. */
