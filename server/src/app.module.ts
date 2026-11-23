@@ -52,6 +52,7 @@ import { LoyaltyModule } from './loyalty/loyalty.module';
 import { AdminModule } from './admin/admin.module';
 import { BillingModule } from './billing/billing.module';
 import { PlanFeatureGuard } from './billing/plan-feature.guard';
+import { ReadOnlyWorkspaceGuard } from './billing/read-only-workspace.guard';
 import { InventoryModule } from './inventory/inventory.module';
 import { AutomationModule } from './automation/automation.module';
 import { InboxModule } from './inbox/inbox.module';
@@ -163,6 +164,8 @@ import { PackingModule } from './packing/packing.module';
     { provide: APP_GUARD, useClass: SectionAccessGuard },
     // What the workspace's plan includes (@RequireFeature) — same allow-by-default shape.
     { provide: APP_GUARD, useClass: PlanFeatureGuard },
+    // A workspace whose subscription ended or failed is read-only: changes are refused, reading is not.
+    { provide: APP_GUARD, useClass: ReadOnlyWorkspaceGuard },
     { provide: APP_GUARD, useClass: SuperAdminGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_FILTER, useClass: PrismaExceptionFilter },

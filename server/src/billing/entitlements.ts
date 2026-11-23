@@ -1,4 +1,4 @@
-import { BillingPlan } from '@prisma/client';
+import { BillingPlan, SubscriptionStatus } from '@prisma/client';
 
 interface FeatureRule {
     name: string;
@@ -46,6 +46,18 @@ export interface Entitlements {
 /** The client matches on these, so keep them stable. */
 export const PLAN_UPGRADE_PREFIX = 'Plan upgrade required:';
 export const PLAN_LIMIT_PREFIX = 'Plan limit reached:';
+export const READ_ONLY_PREFIX = 'Workspace is read-only:';
+
+/**
+ * A subscription that no longer pays for its workspace: it ended, or Razorpay
+ * gave up charging it. The workspace is read-only until its owner subscribes again.
+ */
+export const UNPAID_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
+    SubscriptionStatus.CANCELLED,
+    SubscriptionStatus.COMPLETED,
+    SubscriptionStatus.EXPIRED,
+    SubscriptionStatus.HALTED,
+];
 
 const featureRules: Record<string, FeatureRule> = FEATURES;
 const limitRules: Record<string, LimitRule> = LIMITS;

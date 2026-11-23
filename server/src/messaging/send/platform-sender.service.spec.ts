@@ -2,7 +2,7 @@ import { ChannelPlatform, MessageStatus, Prisma } from '@prisma/client';
 import { MetaGraphError } from '../../channel/meta-graph.types';
 import { VoiceNoteError } from '../media/voice-note.converter';
 import { RateLimitedError } from '../../rate-limit/rate-limit.types';
-import { PlatformSenderService, UNCONFIRMED_SEND, maySendHaveGoneOut } from './platform-sender.service';
+import { PlatformSenderService, READ_ONLY_SEND, UNCONFIRMED_SEND, maySendHaveGoneOut } from './platform-sender.service';
 
 const channel = {
     id: 'ch1',
@@ -34,7 +34,7 @@ function row(overrides: Record<string, unknown> = {}) {
     };
 }
 
-function build(message = row(), deps: { channel?: object; storage?: object; voiceNotes?: object } = {}) {
+function build(message = row(), deps: { channel?: object; storage?: object; voiceNotes?: object; isWorkspaceReadOnly?: boolean } = {}) {
     const writes: Array<{ op: string; args: any }> = [];
     const prisma = {
         message: {
@@ -60,6 +60,7 @@ function build(message = row(), deps: { channel?: object; storage?: object; voic
     const events = { publish: jest.fn() };
     const usageMeter = { noteMessage: jest.fn().mockResolvedValue(undefined) };
     const access = { get: jest.fn().mockResolvedValue(deps.channel ?? channel) };
+    const entitlements = { isReadOnly: jest.fn().mockResolvedValue(deps.isWorkspaceReadOnly ?? false) };
     const sender = new PlatformSenderService(
         prisma as never,
         access as never,
@@ -69,8 +70,9 @@ function build(message = row(), deps: { channel?: object; storage?: object; voic
         broadcasts as never,
         usageMeter as never,
         (deps.voiceNotes ?? {}) as never,
+        entitlements as never,
     );
-    return { sender, prisma, metaGraph, broadcasts, writes };
+    return { sender, prisma, metaGraph, broadcasts, writes, entitlements };
 }
 
 const handOverWrites = (writes: Array<{ op: string; args: any }>) =>
@@ -98,6 +100,17 @@ describe('PlatformSenderService.deliver', () => {
             expect.objectContaining({ where: { id: 'm1', status: MessageStatus.QUEUED }, data: expect.objectContaining({ status: MessageStatus.FAILED, errorMessage: UNCONFIRMED_SEND }) }),
         );
         expect(broadcasts.onStatus).toHaveBeenCalledWith('m1', MessageStatus.FAILED, expect.any(Date), { code: null, message: UNCONFIRMED_SEND });
+    });
+
+    it('sends nothing for a workspace whose plan has ended: the message fails with the reason', async () => {
+        const { sender, metaGraph, prisma, entitlements } = build(row(), { isWorkspaceReadOnly: true });
+
+        expect(await sender.deliver('m1', false)).toBe('failed');
+        expect(entitlements.isReadOnly).toHaveBeenCalledWith('org1');
+        expect(metaGraph.request).not.toHaveBeenCalled();
+        expect(prisma.message.updateMany).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { id: 'm1', status: MessageStatus.QUEUED }, data: expect.objectContaining({ status: MessageStatus.FAILED, errorMessage: READ_ONLY_SEND }) }),
+        );
     });
 
     it('a timeout after the hand-over fails as unconfirmed instead of being retried', async () => {

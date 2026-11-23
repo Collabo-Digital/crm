@@ -1,10 +1,14 @@
 import { ExecutionContext } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { BillingPlan, InviteStatus, Prisma } from '@prisma/client';
 
+import { NO_ORG_REQUIRED_KEY } from '../auth/decorators/no-org-required.decorator';
+import { IS_PUBLIC_KEY } from '../auth/decorators/public.decorator';
 import { cleanOverrides, LIMITS, resolveEntitlements } from './entitlements';
 import { EntitlementsService } from './entitlements.service';
 import { PlanFeatureGuard } from './plan-feature.guard';
+import { ReadOnlyWorkspaceGuard } from './read-only-workspace.guard';
 
 describe('resolveEntitlements', () => {
     it('gives a subscribed workspace its plan limits', () => {
@@ -52,6 +56,7 @@ describe('EntitlementsService', () => {
             openInvitations?: number;
             seatedMembers?: Array<Record<string, unknown>>;
             openInvitationRows?: Array<{ id: string }>;
+            isPaywallOn?: boolean;
         } = {},
     ) {
         const organization =
@@ -76,7 +81,8 @@ describe('EntitlementsService', () => {
             $transaction: jest.fn().mockResolvedValue(undefined),
         };
         const redis = { deleteSession: jest.fn().mockResolvedValue(undefined) };
-        return { service: new EntitlementsService(prisma as never, redis as never), prisma, redis };
+        const config = new ConfigService({ billing: { required: options.isPaywallOn ?? true } });
+        return { service: new EntitlementsService(prisma as never, redis as never, config), prisma, redis };
     }
 
     /** Shop B: eight people who each hold a seat, in the order they joined. */
@@ -139,7 +145,7 @@ describe('EntitlementsService', () => {
 
     it('reports the rules together with the seats in use', async () => {
         const { service } = build({ activeMembers: 3, openInvitations: 1 });
-        await expect(service.summary('org_1')).resolves.toEqual({ plan: 'BASIC', features: {}, limits: { teamMembers: 5 }, used: { teamMembers: 4 } });
+        await expect(service.summary('org_1')).resolves.toEqual({ plan: 'BASIC', features: {}, limits: { teamMembers: 5 }, used: { teamMembers: 4 }, isReadOnly: false });
     });
 
     it('stores cleaned exceptions, and clears them when given none', async () => {
@@ -209,6 +215,35 @@ describe('EntitlementsService', () => {
         expect(memberIdsMadeViewers(prisma)).toEqual(['dev']);
     });
 
+    it.each([
+        ['cancelled', 'CANCELLED'],
+        ['completed', 'COMPLETED'],
+        ['expired', 'EXPIRED'],
+        ['halted after failed charges', 'HALTED'],
+    ])('makes a workspace read-only once its subscription is %s', async (_caseName, subscriptionStatus) => {
+        const { service } = build({ organization: { billingPlan: BillingPlan.BASIC, externalSubscriptionId: 'sub_1', subscriptionStatus, entitlementOverrides: null } });
+        await expect(service.isReadOnly('org_1')).resolves.toBe(true);
+    });
+
+    it.each([
+        ['is active', { externalSubscriptionId: 'sub_1', subscriptionStatus: 'ACTIVE' }],
+        ['is in its free months', { externalSubscriptionId: 'sub_1', subscriptionStatus: 'AUTHENTICATED' }],
+        ['is paused', { externalSubscriptionId: 'sub_1', subscriptionStatus: 'PAUSED' }],
+        ['never subscribed', { externalSubscriptionId: null, subscriptionStatus: null }],
+    ])('leaves a workspace open when it %s', async (_caseName, subscription) => {
+        const { service } = build({ organization: { billingPlan: BillingPlan.BASIC, entitlementOverrides: null, ...subscription } });
+        await expect(service.isReadOnly('org_1')).resolves.toBe(false);
+    });
+
+    it('locks nothing while the paywall is off, and asks the database nothing', async () => {
+        const { service, prisma } = build({
+            organization: { billingPlan: BillingPlan.BASIC, externalSubscriptionId: 'sub_1', subscriptionStatus: 'CANCELLED', entitlementOverrides: null },
+            isPaywallOn: false,
+        });
+        await expect(service.isReadOnly('org_1')).resolves.toBe(false);
+        expect(prisma.organization.findUnique).not.toHaveBeenCalled();
+    });
+
     it('says so when the workspace does not exist', async () => {
         const { service } = build({ organization: null });
         await expect(service.forOrg('org_missing')).rejects.toThrow('Workspace not found');
@@ -245,5 +280,68 @@ describe('PlanFeatureGuard', () => {
         const { guard, entitlements } = build('someFeature', {});
         await expect(guard.canActivate(contextFor({}))).resolves.toBe(true);
         expect(entitlements.forOrg).not.toHaveBeenCalled();
+    });
+});
+
+describe('ReadOnlyWorkspaceGuard', () => {
+    const member = { sub: 'user_1', email: 'agent@example.com', orgId: 'org_1' };
+
+    function build(options: { isReadOnly?: boolean; routeMarks?: string[] } = {}) {
+        const reflector = { getAllAndOverride: jest.fn().mockImplementation((key: string) => (options.routeMarks ?? []).includes(key)) };
+        const entitlements = { isReadOnly: jest.fn().mockResolvedValue(options.isReadOnly ?? true) };
+        return { guard: new ReadOnlyWorkspaceGuard(reflector as unknown as Reflector, entitlements as never), entitlements };
+    }
+    const requestOf = (method: string, user: unknown, contextType = 'http', params: Record<string, string> = {}) =>
+        ({
+            getType: () => contextType,
+            getHandler: () => undefined,
+            getClass: () => undefined,
+            switchToHttp: () => ({ getRequest: () => ({ method, user, params }) }),
+        }) as unknown as ExecutionContext;
+
+    it('asks about the workspace the person is signed in to', async () => {
+        const { guard, entitlements } = build();
+        await expect(guard.canActivate(requestOf('POST', member))).rejects.toThrow('Workspace is read-only:');
+        expect(entitlements.isReadOnly).toHaveBeenCalledWith('org_1');
+    });
+
+    it('asks about the workspace named in the URL when a team route names one', async () => {
+        // Signed in to a paid workspace, changing the team of another one they belong to.
+        const { guard, entitlements } = build();
+        await expect(guard.canActivate(requestOf('POST', member, 'http', { orgId: 'org_locked' }))).rejects.toThrow('Workspace is read-only:');
+        expect(entitlements.isReadOnly).toHaveBeenCalledWith('org_locked');
+    });
+
+    it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('refuses a %s in a read-only workspace', async (method) => {
+        const { guard } = build();
+        await expect(guard.canActivate(requestOf(method, member))).rejects.toThrow('Workspace is read-only:');
+    });
+
+    it('lets reading through without asking whether the workspace is read-only', async () => {
+        const { guard, entitlements } = build();
+        await expect(guard.canActivate(requestOf('GET', member))).resolves.toBe(true);
+        expect(entitlements.isReadOnly).not.toHaveBeenCalled();
+    });
+
+    it('lets changes through in a workspace that is paid for', async () => {
+        const { guard } = build({ isReadOnly: false });
+        await expect(guard.canActivate(requestOf('POST', member))).resolves.toBe(true);
+    });
+
+    it.each([
+        ['a route outside workspace data, such as billing or sign-in', { routeMarks: [NO_ORG_REQUIRED_KEY] }, member],
+        ['a public route, such as a webhook', { routeMarks: [IS_PUBLIC_KEY] }, member],
+        ['a super admin', {}, { ...member, isSuperAdmin: true }],
+        ['a super admin logged in as the customer', {}, { ...member, impersonatedBy: 'admin_1' }],
+        ['a request without a workspace', {}, { sub: 'user_1', email: 'new@example.com' }],
+    ])('does not refuse %s', async (_caseName, options, user) => {
+        const { guard, entitlements } = build(options);
+        await expect(guard.canActivate(requestOf('POST', user))).resolves.toBe(true);
+        expect(entitlements.isReadOnly).not.toHaveBeenCalled();
+    });
+
+    it('leaves anything that is not an HTTP request alone', async () => {
+        const { guard } = build();
+        await expect(guard.canActivate(requestOf('POST', member, 'ws'))).resolves.toBe(true);
     });
 });

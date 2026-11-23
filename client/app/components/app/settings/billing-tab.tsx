@@ -230,8 +230,9 @@ export function BillingTab({ orgId }: { orgId: string }) {
   const seatsOnNewPlan = planChange.preview?.seatsOnNewPlan ?? null;
   const teamSizeOnNewPlan = seatsOnNewPlan && seatsOnNewPlan.max !== null && seatsOnNewPlan.used > seatsOnNewPlan.max ? seatsOnNewPlan.max : null;
 
-  // A workspace made before the paywall, or whose subscription ended, can subscribe here.
-  const canSubscribe = isOwner && (!sub || hasSubscriptionEnded);
+  // A workspace made before the paywall, or whose subscription ended or stopped being paid, can subscribe here.
+  const hasPaymentFailed = sub?.status === "HALTED";
+  const canSubscribe = isOwner && (!sub || hasSubscriptionEnded || hasPaymentFailed);
   const planPicked = canSubscribe ? catalog?.plans.find((pricingPlan) => pricingPlan.id === planToSubscribe) ?? null : null;
   const planPickedPrice = planPicked?.price
     ? `${formatPrice(planPicked.price[planCurrency], planCurrency)} a month${planCurrency === "INR" ? ` + ${catalog?.gstPercent ?? 18}% GST` : ""}`

@@ -20,6 +20,7 @@ import {
 import { normalizeEmail } from '../common/utils/email.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFreePlanGrantDto } from './dto/create-free-plan-grant.dto';
+import { UNPAID_SUBSCRIPTION_STATUSES } from './entitlements';
 import { BILLING_CURRENCIES, BillingCurrency, GST_PERCENT, PLANS, pricingPlan } from './pricing';
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
@@ -498,13 +499,26 @@ export class BillingService {
         ]);
         if (!organization) throw new NotFoundException('Workspace not found.');
 
-        const subscriptionHasEnded = !!organization.subscriptionStatus && ENDED_SUBSCRIPTION.includes(organization.subscriptionStatus);
-        if (organization.externalSubscriptionId && !subscriptionHasEnded) {
+        const currentSubscriptionStatus = organization.subscriptionStatus;
+        const isCurrentSubscriptionUnpaid = !!currentSubscriptionStatus && UNPAID_SUBSCRIPTION_STATUSES.includes(currentSubscriptionStatus);
+        if (organization.externalSubscriptionId && !isCurrentSubscriptionUnpaid) {
             throw new ConflictException('This workspace already has a subscription.');
         }
         const checkoutStatus = owner.pendingSubscriptionStatus;
         if (!checkoutStatus || !PAID_SUBSCRIPTION_STATUSES.includes(checkoutStatus)) {
             throw new ConflictException('Your payment is still being confirmed. This page will update shortly.');
+        }
+
+        // Razorpay gave up charging the old subscription but has not ended it:
+        // end it, so it can never charge beside the new one.
+        if (currentSubscriptionStatus === SubscriptionStatus.HALTED) {
+            try {
+                await this.cancelOrganizationSubscription(organizationId);
+            } catch {
+                throw new ServiceUnavailableException(
+                    'Your old subscription could not be closed with Razorpay just now. Press Subscribe again in a few minutes: you will not be charged twice.',
+                );
+            }
         }
 
         const subscribedWorkspace = await this.prisma.$transaction(async (tx) => {

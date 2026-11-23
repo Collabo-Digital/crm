@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ChannelPlatform, ChannelStatus, MessageDirection, MessageSource, MessageStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { EntitlementsService } from '../../billing/entitlements.service';
 import { UsageMeter } from '../../billing/usage-meter';
 import { MetaGraphClient } from '../../channel/meta-graph.client';
 import { MetaGraphError } from '../../channel/meta-graph.types';
@@ -127,6 +128,9 @@ const isUniqueViolation = (err: unknown) =>
 export const UNCONFIRMED_SEND =
     'We could not confirm this message was sent, so it was not sent again automatically. It may still have reached the customer.';
 
+/** A message held back because the workspace's subscription no longer pays for it, as the merchant reads it. */
+export const READ_ONLY_SEND = 'Not sent: this workspace’s plan has ended. Choose a plan in Settings → Billing to send messages again.';
+
 /// Connection errors raised before anything was sent.
 const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
@@ -182,6 +186,7 @@ export class PlatformSenderService {
         private readonly broadcasts: BroadcastTracker,
         private readonly usageMeter: UsageMeter,
         private readonly voiceNotes: VoiceNoteConverter,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     async deliver(messageId: string, humanAgentTag: boolean): Promise<'sent' | 'failed' | 'skipped'> {
@@ -195,6 +200,8 @@ export class PlatformSenderService {
         if (!contact) return this.fail(message, undefined, 'The contact was deleted, so this message was not sent.');
         const payload = (message.body as { payload?: OutboundPayload }).payload;
         if (!payload) return this.fail(message, undefined, 'Nothing to send.');
+        // Covers what no person pressed Send on: automations, scheduled broadcasts, replies by rule.
+        if (await this.entitlements.isReadOnly(message.organizationId)) return this.fail(message, undefined, READ_ONLY_SEND);
 
         const channel = await this.access.get(message.channelId);
         let handedOver = false;

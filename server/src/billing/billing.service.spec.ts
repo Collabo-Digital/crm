@@ -278,11 +278,17 @@ describe('BillingService.subscribeWorkspace', () => {
         };
         const prisma = {
             user: { findUniqueOrThrow: jest.fn().mockResolvedValue(owner) },
-            organization: { findUnique: jest.fn().mockResolvedValue(organization) },
+            organization: { findUnique: jest.fn().mockResolvedValue(organization), update: jest.fn().mockResolvedValue(undefined) },
+            planChange: { findMany: jest.fn().mockResolvedValue([]) },
             $transaction: jest.fn().mockImplementation((runInTransaction: (tx: typeof transaction) => unknown) => runInTransaction(transaction)),
         };
-        const service = new BillingService(prisma as never, {} as never, new ConfigService({}), {} as never);
-        return { service, prisma, transaction };
+        const razorpay = {
+            isConfigured: jest.fn().mockReturnValue(true),
+            fetchSubscription: jest.fn().mockResolvedValue({ id: 'sub_old', status: 'halted' }),
+            cancelSubscription: jest.fn().mockResolvedValue(undefined),
+        };
+        const service = new BillingService(prisma as never, razorpay as never, new ConfigService({}), {} as never);
+        return { service, prisma, transaction, razorpay };
     }
 
     it('puts the subscription the owner paid for on a workspace that never had one', async () => {
@@ -305,6 +311,22 @@ describe('BillingService.subscribeWorkspace', () => {
 
         await expect(service.subscribeWorkspace('user_1', 'org_1')).resolves.toEqual({ plan: 'GROWTH' });
         expect(transaction.organization.update).toHaveBeenCalled();
+    });
+
+    it('closes a subscription Razorpay gave up charging before putting the new one on the workspace', async () => {
+        const { service, transaction, razorpay } = build({ organization: { externalSubscriptionId: 'sub_old', subscriptionStatus: SubscriptionStatus.HALTED } });
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).resolves.toEqual({ plan: 'GROWTH' });
+        expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_old');
+        expect(razorpay.cancelSubscription.mock.invocationCallOrder[0]).toBeLessThan(transaction.organization.update.mock.invocationCallOrder[0]);
+    });
+
+    it('does not put the new subscription on while the old one could still charge', async () => {
+        const { service, prisma, razorpay } = build({ organization: { externalSubscriptionId: 'sub_old', subscriptionStatus: SubscriptionStatus.HALTED } });
+        razorpay.fetchSubscription.mockRejectedValue(new Error('timeout'));
+
+        await expect(service.subscribeWorkspace('user_1', 'org_1')).rejects.toThrow('could not be closed with Razorpay');
+        expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('refuses a workspace that already has a live subscription', async () => {

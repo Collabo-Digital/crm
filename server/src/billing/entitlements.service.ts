@@ -1,9 +1,10 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { BillingPlan, InviteStatus, Prisma, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { cleanOverrides, Entitlements, LIMITS, PLAN_LIMIT_PREFIX, resolveEntitlements } from './entitlements';
+import { cleanOverrides, Entitlements, LIMITS, PLAN_LIMIT_PREFIX, resolveEntitlements, UNPAID_SUBSCRIPTION_STATUSES } from './entitlements';
 import { BILLED_ROLES } from './usage.service';
 
 @Injectable()
@@ -11,6 +12,7 @@ export class EntitlementsService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly redis: RedisService,
+        private readonly config: ConfigService,
     ) { }
 
     /** The one place that decides what a workspace may do. */
@@ -27,10 +29,33 @@ export class EntitlementsService {
         );
     }
 
-    /** For the client: the rules, and how much of each limit is used. */
+    /** For the client: the rules, how much of each limit is used, and whether the workspace is read-only. */
     async summary(organizationId: string) {
-        const [entitlements, teamMembers] = await Promise.all([this.forOrg(organizationId), this.seatsTaken(organizationId)]);
-        return { ...entitlements, used: { teamMembers } };
+        const [entitlements, teamMembers, isReadOnly] = await Promise.all([
+            this.forOrg(organizationId),
+            this.seatsTaken(organizationId),
+            this.isReadOnly(organizationId),
+        ]);
+        return { ...entitlements, used: { teamMembers }, isReadOnly };
+    }
+
+    /**
+     * True when the workspace's subscription no longer pays for it: nothing in
+     * the workspace may then be changed or sent until its owner subscribes
+     * again. Never while the paywall is off, and never for a workspace that has
+     * not subscribed yet.
+     */
+    async isReadOnly(organizationId: string): Promise<boolean> {
+        if (this.config.get<boolean>('billing.required') !== true) return false;
+        const organization = await this.prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { externalSubscriptionId: true, subscriptionStatus: true },
+        });
+        return (
+            !!organization?.externalSubscriptionId &&
+            !!organization.subscriptionStatus &&
+            UNPAID_SUBSCRIPTION_STATUSES.includes(organization.subscriptionStatus)
+        );
     }
 
     /**

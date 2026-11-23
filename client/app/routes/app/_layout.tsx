@@ -5,6 +5,7 @@ import { CallDock } from "~/components/app/calls/call-dock";
 import { EmptyState } from "~/components/app/empty-state";
 import { Navbar } from "~/components/app/navbar";
 import { ImpersonationBanner } from "~/components/app/impersonation-banner";
+import { ReadOnlyBanner } from "~/components/app/read-only-banner";
 import { Button } from "~/components/ui/button";
 import { AuthGuard } from "~/components/guards/auth-guard";
 import { useMembershipSync, useSectionAccess } from "~/hooks/use-section-access";
@@ -100,6 +101,7 @@ export default function AppLayout() {
       >
         <SkipToContent targetId="main-content" />
         <ImpersonationBanner />
+        <ReadOnlyBanner />
         <Navbar immersive={immersive} />
         {/* Same container on every route except a full-width one — otherwise
             only the vertical behaviour differs. */}
