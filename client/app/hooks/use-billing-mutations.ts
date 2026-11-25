@@ -59,6 +59,8 @@ export function useSubscribeWorkspace(orgId: string) {
       queryClient.invalidateQueries({ queryKey: billingKeys.entitlements(orgId) }),
       // Members over the plan's team size became viewers.
       queryClient.invalidateQueries({ queryKey: orgKeys.members(orgId) }),
+      // Free months the owner subscribed with are used up now.
+      queryClient.invalidateQueries({ queryKey: billingKeys.onboardingPlan() }),
     ]);
     toast.success("Your workspace is subscribed.");
   }

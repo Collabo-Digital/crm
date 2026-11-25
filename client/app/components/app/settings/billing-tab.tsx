@@ -5,7 +5,7 @@ import { CurrencyToggle, formatCount, formatMinor, formatPrice, PlanCards, PRICI
 import { ConfirmChangeDialog } from "~/components/app/settings/confirm-change-dialog";
 import { KeepSeatsDialog } from "~/components/app/settings/keep-seats-dialog";
 import { Button } from "~/components/ui/button";
-import { useBillingPlans, useBillingUsage, useEntitlements } from "~/hooks/use-billing";
+import { useBillingPlans, useBillingUsage, useEntitlements, useOnboardingPlan } from "~/hooks/use-billing";
 import { usePlanChange, useSubscribeWorkspace } from "~/hooks/use-billing-mutations";
 import { useCurrentRole } from "~/hooks/use-current-role";
 import { formatDate } from "~/lib/format-date";
@@ -198,6 +198,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
   // A workspace without a subscription: the plan its owner picked to subscribe to.
   const workspaceSubscription = useSubscribeWorkspace(orgId);
   const { data: entitlements } = useEntitlements(orgId);
+  const { data: freeMonthsOffer } = useOnboardingPlan();
   const [planToSubscribe, setPlanToSubscribe] = useState<BillingPlan | null>(null);
   const [isChoosingSeats, setIsChoosingSeats] = useState(false);
   // Usage is in the currency the workspace pays in; the switch is for comparing plans.
@@ -235,10 +236,15 @@ export function BillingTab({ orgId }: { orgId: string }) {
   // A workspace made before the paywall, or whose subscription ended or stopped being paid, can subscribe here.
   const hasPaymentFailed = sub?.status === "HALTED";
   const canSubscribe = isOwner && (!sub || hasSubscriptionEnded || hasPaymentFailed);
-  const planPicked = canSubscribe ? catalog?.plans.find((pricingPlan) => pricingPlan.id === planToSubscribe) ?? null : null;
+  // Free months from the Collabo team: they fix the plan, and the first charge waits until they end.
+  const freePlan = canSubscribe ? freeMonthsOffer?.freePlan ?? null : null;
+  const planToCheckOut = freePlan?.plan ?? planToSubscribe;
+  const planPicked = canSubscribe ? catalog?.plans.find((pricingPlan) => pricingPlan.id === planToCheckOut) ?? null : null;
   const planPickedPrice = planPicked?.price
     ? `${formatPrice(planPicked.price[planCurrency], planCurrency)} a month${planCurrency === "INR" ? ` + ${catalog?.gstPercent ?? 18}% GST` : ""}`
     : "";
+  const firstChargeDate = freePlan ? formatDate(freePlan.firstChargeAt) : null;
+  const paymentTerms = firstChargeDate ? `Free until ${firstChargeDate}, then you pay ${planPickedPrice}.` : `You pay ${planPickedPrice}.`;
   // A team larger than the picked plan: the owner chooses who keeps a seat before paying. Null: the team fits.
   const seatsInUse = entitlements?.used.teamMembers ?? 0;
   const teamSizeOnPlanPicked =
@@ -329,17 +335,21 @@ export function BillingTab({ orgId }: { orgId: string }) {
             catalog={catalog}
             currency={planCurrency}
             current={sub ? sub.plan : null}
-            selected={canSubscribe ? planToSubscribe : undefined}
-            onSelect={canSubscribe && !workspaceSubscription.isProcessing ? setPlanToSubscribe : undefined}
+            selected={canSubscribe ? planToCheckOut : undefined}
+            onSelect={canSubscribe && !freePlan && !workspaceSubscription.isProcessing ? setPlanToSubscribe : undefined}
           />
           {canSubscribe && (
             <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
               <p className="text-xs text-muted-foreground">
-                {planPicked ? `${planPickedPrice}, paid through Razorpay. The plan starts once the payment is confirmed.` : "Choose a plan to subscribe."}
+                {freePlan && planPicked
+                  ? `${planPicked.name} is free for ${freePlan.freeMonths} ${freePlan.freeMonths === 1 ? "month" : "months"}. You set up your payment method through Razorpay now; the first charge, ${planPickedPrice}, is on ${firstChargeDate}.`
+                  : planPicked
+                    ? `${planPickedPrice}, paid through Razorpay. The plan starts once the payment is confirmed.`
+                    : "Choose a plan to subscribe."}
               </p>
               <Button disabled={!planPicked || workspaceSubscription.isProcessing} onClick={handleSubscribe}>
                 {workspaceSubscription.isProcessing ? <Loader2 className="animate-spin" aria-hidden /> : null}
-                {planPicked ? `Subscribe to ${planPicked.name}` : "Subscribe"}
+                {planPicked ? (freePlan ? `Start ${planPicked.name} free` : `Subscribe to ${planPicked.name}`) : "Subscribe"}
               </Button>
             </div>
           )}
@@ -389,7 +399,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
         <KeepSeatsDialog
           orgId={orgId}
           title={`Subscribe to ${planPicked.name}?`}
-          points={[`You pay ${planPickedPrice}.`]}
+          points={[paymentTerms]}
           maxTeamMembers={teamSizeOnPlanPicked}
           startsWhen="when you subscribe"
           confirmLabel="Continue to payment"
