@@ -1,5 +1,5 @@
 import { apiClient } from "~/lib/api-client";
-import type { AuthOrganization, BillingPlan, PaginatedResponse, SubscriptionStatus, User } from "~/types/api";
+import type { AuthOrganization, BillingPlan, EntitlementOverrides, PaginatedResponse, SubscriptionStatus, User } from "~/types/api";
 
 // ─── Types mirroring the NestJS AdminController responses ──────────────────
 
@@ -31,6 +31,8 @@ export interface AdminUserMembership {
     trialEndsAt: string | null;
     /** A workspace that never subscribed must choose a plan by this date, or it becomes read-only. Null: no deadline, or subscribed. */
     subscribeBy: string | null;
+    /** The Collabo team's exceptions to the plan for this workspace. Null: none. */
+    entitlementOverrides: EntitlementOverrides | null;
     /** A subscription Razorpay may still charge: the one Cancel subscription ends. */
     hasLiveSubscription: boolean;
 }
@@ -115,6 +117,10 @@ export const adminService = {
         apiClient
             .put<{ subscribeBy: string | null }>(`/billing/organizations/${organizationId}/subscribe-by`, { subscribeBy })
             .then((r) => r.data),
+
+    /** Replace a workspace's exceptions to its plan; null clears them all. */
+    setEntitlementOverrides: (organizationId: string, overrides: EntitlementOverrides | null) =>
+        apiClient.put(`/billing/organizations/${organizationId}/entitlement-overrides`, { overrides }).then((r) => r.data),
 
     cancelSubscription: (organizationId: string) =>
         apiClient

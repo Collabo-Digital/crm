@@ -113,6 +113,12 @@ export interface PricingPlan {
 /** A part of the product some plans do not include. The keys are the server's FEATURES. */
 export type PlanFeature = "broadcasts" | "segments" | "whatsappCalling" | "whatsappGroups";
 
+/** One workspace's exceptions to its plan. A missing key follows the plan; a null limit is unlimited. */
+export interface EntitlementOverrides {
+  features?: Partial<Record<PlanFeature, boolean>>;
+  limits?: { teamMembers?: number | null; activeAutomations?: number | null };
+}
+
 /** Response from GET /billing/plans. */
 export interface BillingPlansResponse {
   plans: PricingPlan[];

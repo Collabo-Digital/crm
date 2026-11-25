@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
+import { cleanOverrides } from '../billing/entitlements';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { QueryUsersDto } from './dto/query-users.dto';
@@ -114,6 +115,8 @@ export class AdminService {
                     trialEndsAt: organization.trialEndsAt,
                     // A workspace that never subscribed must choose a plan by this date; null: no deadline.
                     subscribeBy: organization.externalSubscriptionId ? null : organization.subscribeBy,
+                    // The Collabo team's exceptions to the plan; null: none.
+                    entitlementOverrides: cleanOverrides(organization.entitlementOverrides),
                     hasLiveSubscription:
                         !!organization.externalSubscriptionId &&
                         !!organization.subscriptionStatus &&

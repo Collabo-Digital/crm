@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { toast } from "sonner";
 import { handleMutationError } from "~/lib/handle-mutation-error";
 import { adminService } from "~/services/admin.service";
+import type { EntitlementOverrides } from "~/types/api";
 import { useAuthStore } from "~/stores/auth.store";
 
 export const adminKeys = {
@@ -135,6 +136,18 @@ export function useSetSubscribeByMutation(userId: string) {
         onSuccess: ({ subscribeBy }) =>
             toast.success(subscribeBy ? "Subscribe-by date saved." : "This workspace has no deadline now."),
         onError: (error) => handleMutationError(error, "The date could not be saved."),
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}
+
+/** Save, or clear, one workspace's exceptions to its plan, then reload the user so the row updates. */
+export function useSetEntitlementOverridesMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ organizationId, overrides }: { organizationId: string; overrides: EntitlementOverrides | null }) =>
+            adminService.setEntitlementOverrides(organizationId, overrides),
+        onSuccess: (_result, { overrides }) => toast.success(overrides ? "Plan exceptions saved." : "Plan exceptions cleared."),
+        onError: (error) => handleMutationError(error, "The plan exceptions could not be saved."),
         onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
     });
 }

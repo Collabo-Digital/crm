@@ -15,6 +15,7 @@ import {
     useAdminUserDetail,
     useCancelSubscriptionMutation,
     useImpersonate,
+    useSetEntitlementOverridesMutation,
     useSetSubscribeByMutation,
     useUserModerationMutations,
 } from "~/hooks/use-admin-queries";
@@ -41,6 +42,9 @@ import {
     DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { Input } from "~/components/ui/input";
+import { LIMIT_NAME, PlanExceptionsDialog } from "~/components/app/admin/plan-exceptions-dialog";
+import { PLAN_FEATURE_NAME } from "~/lib/plan-features";
+import type { PlanFeature } from "~/types/api";
 import { EmptyState } from "~/components/app/empty-state";
 
 export function meta() {
@@ -101,6 +105,19 @@ function billingLine(membership: AdminUserMembership): string {
     return `${planName} · ${membership.subscriptionStatus.toLowerCase()}`;
 }
 
+/** "Exceptions: Team seats: 8 · Broadcasts on", or null when the workspace follows its plan. */
+function exceptionsLine(membership: AdminUserMembership): string | null {
+    const overrides = membership.entitlementOverrides;
+    if (!overrides) return null;
+    const limitParts = Object.entries(overrides.limits ?? {}).map(
+        ([limitKey, limitValue]) => `${LIMIT_NAME[limitKey as keyof typeof LIMIT_NAME]}: ${limitValue === null ? "unlimited" : limitValue}`,
+    );
+    const featureParts = Object.entries(overrides.features ?? {}).map(
+        ([feature, isOn]) => `${PLAN_FEATURE_NAME[feature as PlanFeature]} ${isOn ? "on" : "off"}`,
+    );
+    return `Exceptions: ${[...limitParts, ...featureParts].join(" · ")}`;
+}
+
 /**
  * Super-admin user detail page.
  *
@@ -123,6 +140,9 @@ export default function UserDetailPage() {
     const setSubscribeBy = useSetSubscribeByMutation(userId);
     const [membershipToSetDateFor, setMembershipToSetDateFor] = useState<AdminUserMembership | null>(null);
     const [typedSubscribeByDate, setTypedSubscribeByDate] = useState("");
+    const setEntitlementOverrides = useSetEntitlementOverridesMutation(userId);
+    // The workspace whose exceptions to its plan are being edited.
+    const [membershipToEditExceptionsFor, setMembershipToEditExceptionsFor] = useState<AdminUserMembership | null>(null);
 
     function openSubscribeByDialog(membership: AdminUserMembership) {
         // The date field speaks YYYY-MM-DD in the browser's own time zone.
@@ -327,6 +347,9 @@ export default function UserDetailPage() {
                                         {membership.orgSlug} · {membership.orgType}
                                     </p>
                                     <p className="text-xs text-gray-500">{billingLine(membership)}</p>
+                                    {membership.entitlementOverrides && (
+                                        <p className="text-xs text-gray-500">{exceptionsLine(membership)}</p>
+                                    )}
                                 </div>
                                 <div className="flex items-center gap-2">
                                     {membership.hasLiveSubscription && (
@@ -349,6 +372,9 @@ export default function UserDetailPage() {
                                             Subscribe-by date
                                         </Button>
                                     )}
+                                    <Button variant="outline" size="sm" onClick={() => setMembershipToEditExceptionsFor(membership)}>
+                                        Plan exceptions
+                                    </Button>
                                     <Badge variant="outline">{membership.role}</Badge>
                                     {!membership.isActive && (
                                         <Badge variant="secondary" className="text-[10px]">
@@ -459,6 +485,21 @@ export default function UserDetailPage() {
                     )}
                 </DialogContent>
             </Dialog>
+
+            {membershipToEditExceptionsFor && (
+                <PlanExceptionsDialog
+                    membership={membershipToEditExceptionsFor}
+                    isSaving={setEntitlementOverrides.isPending}
+                    onSave={(overrides) =>
+                        setEntitlementOverrides.mutate(
+                            { organizationId: membershipToEditExceptionsFor.organizationId, overrides },
+                            // Closed only once saved, so a refusal keeps the choices for another try.
+                            { onSuccess: () => setMembershipToEditExceptionsFor(null) },
+                        )
+                    }
+                    onClose={() => setMembershipToEditExceptionsFor(null)}
+                />
+            )}
 
             <Dialog open={!!membershipToCancel} onOpenChange={(open) => !open && setMembershipToCancel(null)}>
                 <DialogContent>
