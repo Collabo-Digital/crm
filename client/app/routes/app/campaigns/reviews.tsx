@@ -207,11 +207,11 @@ export default function ReviewsPage() {
             }
           >
             <div className="flex gap-1.5 overflow-x-auto px-5 py-3" role="group" aria-label="Rating">
-              <Button size="sm" variant={rating === undefined ? "default" : "outline"} onClick={() => filter({ status })}>
+              <Button allowWhenReadOnly size="sm" variant={rating === undefined ? "default" : "outline"} onClick={() => filter({ status })}>
                 All
               </Button>
               {[5, 4, 3, 2, 1].map((r) => (
-                <Button key={r} size="sm" variant={rating === r ? "default" : "outline"} onClick={() => filter({ rating: r, status })} aria-label={`${r} stars, ${data.stats.byRating[r] ?? 0} reviews`}>
+                <Button allowWhenReadOnly key={r} size="sm" variant={rating === r ? "default" : "outline"} onClick={() => filter({ rating: r, status })} aria-label={`${r} stars, ${data.stats.byRating[r] ?? 0} reviews`}>
                   {r} ★ <span className="tabular-nums text-muted-foreground">{data.stats.byRating[r] ?? 0}</span>
                 </Button>
               ))}

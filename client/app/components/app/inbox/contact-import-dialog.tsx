@@ -214,7 +214,7 @@ export function ContactImportDialog({ open, onOpenChange }: { open: boolean; onO
 
         <DialogFooter>
           {result ? (
-            <Button
+            <Button allowWhenReadOnly
               variant="accent"
               onClick={() => {
                 reset();

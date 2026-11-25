@@ -113,7 +113,7 @@ export function PrintAction({
   return (
     <div className="space-y-2">
       <p className="text-caption text-muted-foreground">{readyNote}</p>
-      <Button
+      <Button allowWhenReadOnly
         variant="accent"
         size="lg"
         className="w-full"

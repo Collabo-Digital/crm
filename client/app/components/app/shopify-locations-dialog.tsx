@@ -526,7 +526,7 @@ function SavedSummary({
         </p>
       )}
       <DialogFooter>
-        <Button variant="accent" onClick={onDone}>
+        <Button allowWhenReadOnly variant="accent" onClick={onDone}>
           Done
         </Button>
       </DialogFooter>

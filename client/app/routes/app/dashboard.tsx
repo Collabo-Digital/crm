@@ -137,7 +137,7 @@ export default function DashboardPage() {
             {/* One download at a time: both lock while either runs, and the
                 clicked one shows progress until its file arrives or fails.
                 The JSON file is for developers, so it waits in the menu. */}
-            <Button
+            <Button allowWhenReadOnly
               variant="brand"
               className="hidden md:inline-flex"
               size="action"

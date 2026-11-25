@@ -236,7 +236,7 @@ export default function InvoicePage() {
                   Print
                 </Link>
               </Button>
-              <Button variant="brand" size="sm" onClick={downloadPdf} disabled={downloading}>
+              <Button allowWhenReadOnly variant="brand" size="sm" onClick={downloadPdf} disabled={downloading}>
                 {downloading ? <Loader2 className="animate-spin" /> : <FileDown />}
                 Download PDF
               </Button>

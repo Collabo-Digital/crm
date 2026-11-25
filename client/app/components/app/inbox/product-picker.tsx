@@ -136,7 +136,7 @@ export function ProductPickerButton({
         {selected.length > 0 && (
           <div className="flex items-center justify-between border-t px-3 py-2 text-caption">
             <span>{selected.length} selected</span>
-            <Button size="xs" variant="accent" onClick={() => setOpen(false)}>
+            <Button allowWhenReadOnly size="xs" variant="accent" onClick={() => setOpen(false)}>
               Done
             </Button>
           </div>

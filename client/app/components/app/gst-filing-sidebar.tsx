@@ -125,7 +125,7 @@ export function GstFilingSidebar({
           )}
 
           <div className="flex flex-wrap gap-2">
-            <Button
+            <Button allowWhenReadOnly
               variant="brand"
               size="sm"
               onClick={() => onSwitchReturn(otherReturn)}

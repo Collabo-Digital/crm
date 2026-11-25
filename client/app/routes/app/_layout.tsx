@@ -9,6 +9,8 @@ import { ReadOnlyBanner } from "~/components/app/read-only-banner";
 import { PlanFeatureGate } from "~/components/app/plan-feature-gate";
 import { usePlanFeature } from "~/hooks/use-billing";
 import { planFeatureForPath } from "~/lib/plan-features";
+import { useEntitlements } from "~/hooks/use-billing";
+import { WorkspaceReadOnlyProvider } from "~/lib/workspace-read-only";
 import { Button } from "~/components/ui/button";
 import { AuthGuard } from "~/components/guards/auth-guard";
 import { useMembershipSync, useSectionAccess } from "~/hooks/use-section-access";
@@ -60,6 +62,11 @@ export default function AppLayout() {
   useNewMessageAlerts(signedIn && canAccess("/inbox"));
   // The call dock asks for live calls every few seconds: only on a plan that has calling.
   const hasWhatsappCalling = usePlanFeature("whatsappCalling") === true;
+  // No plan pays for the workspace: actions are greyed out. Not for the Collabo team, whom the server lets through.
+  const currentOrgId = useAuthStore((state) => state.currentOrgId);
+  const isCollaboTeam = useAuthStore((state) => state.user?.isSuperAdmin === true || !!state.impersonatedBy);
+  const { data: entitlements } = useEntitlements(currentOrgId);
+  const isWorkspaceReadOnly = entitlements?.isReadOnly === true && !isCollaboTeam;
 
   // A section this member was not given, or a page outside a vendor's allow
   // list (the server enforces the real boundary; this is UX so nobody lands on
@@ -97,6 +104,7 @@ export default function AppLayout() {
 
   return (
     <AuthGuard>
+      <WorkspaceReadOnlyProvider value={isWorkspaceReadOnly}>
       <div
         className={cn(
           "app-shell bg-surface-sunken",
@@ -136,6 +144,7 @@ export default function AppLayout() {
         {/* WhatsApp calls ring on every page for members who work the inbox. */}
         {canAccess("/inbox") && hasWhatsappCalling && <CallDock />}
       </div>
+      </WorkspaceReadOnlyProvider>
     </AuthGuard>
   );
 }
