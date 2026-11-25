@@ -160,6 +160,10 @@ export default function UserDetailPage() {
         setMembershipToSetDateFor(null);
     }
 
+    // A date before today locks the workspace as soon as it is saved, so the super admin confirms it.
+    const todayInBrowser = new Date().toLocaleDateString("en-CA");
+    const isSubscribeByInPast = !!typedSubscribeByDate && typedSubscribeByDate < todayInBrowser;
+
     if (!me?.isSuperAdmin || impersonatedBy) {
         return (
             <EmptyState
@@ -468,6 +472,11 @@ export default function UserDetailPage() {
                                 onChange={(event) => setTypedSubscribeByDate(event.target.value)}
                                 aria-label="Subscribe-by date"
                             />
+                            {isSubscribeByInPast && (
+                                <p className="text-sm text-amber-700 dark:text-amber-400">
+                                    This date has already passed. Saving it makes the workspace read-only at once, until its owner chooses a plan.
+                                </p>
+                            )}
                             <DialogFooter>
                                 <Button variant="outline" onClick={() => setMembershipToSetDateFor(null)}>
                                     Cancel
@@ -477,8 +486,12 @@ export default function UserDetailPage() {
                                         No deadline
                                     </Button>
                                 )}
-                                <Button disabled={!typedSubscribeByDate} onClick={() => saveSubscribeBy(typedSubscribeByDate)}>
-                                    Save date
+                                <Button
+                                    variant={isSubscribeByInPast ? "destructive" : "default"}
+                                    disabled={!typedSubscribeByDate}
+                                    onClick={() => saveSubscribeBy(typedSubscribeByDate)}
+                                >
+                                    {isSubscribeByInPast ? "Save and lock now" : "Save date"}
                                 </Button>
                             </DialogFooter>
                         </>
