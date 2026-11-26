@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, SetMetadata, UnauthorizedException, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import { READ_ONLY_PREFIX } from '../billing/entitlements';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { READING_METHODS } from '../billing/read-only-workspace.guard';
 import { ApiCaller, ApiKeysService, ApiScope } from './api-keys.service';
 
 const SCOPES_KEY = 'api-scopes';
@@ -37,6 +40,7 @@ export class ApiKeyGuard implements CanActivate {
     constructor(
         private readonly keys: ApiKeysService,
         private readonly reflector: Reflector,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -46,6 +50,12 @@ export class ApiKeyGuard implements CanActivate {
         if (!caller) throw new UnauthorizedException('Send a valid API key as “Authorization: Bearer ck_live_…”.');
         const scope = this.reflector.get<ApiScope | undefined>(SCOPES_KEY, context.getHandler());
         if (scope && !caller.scopes.includes(scope)) throw new ForbiddenException(`This API key does not have the ${scope} scope.`);
+        // A read-only workspace (unpaid, or past its subscribe-by date): its keys can still read, but change nothing.
+        if (!READING_METHODS.includes(req.method) && (await this.entitlements.isReadOnly(caller.organizationId))) {
+            throw new ForbiddenException(
+                `${READ_ONLY_PREFIX} this workspace has no active plan, so its API keys can only read. Its owner can choose a plan in Settings › Billing.`,
+            );
+        }
         req.apiCaller = caller;
         return true;
     }

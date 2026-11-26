@@ -1,5 +1,6 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { BillingModule } from '../billing/billing.module';
 import { ChannelModule } from '../channel/channel.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { CommerceEventsModule } from '../commerce/commerce-events.module';
@@ -13,7 +14,7 @@ import { WebhooksProcessor } from './webhooks.processor';
 
 /** The public API (keys) and outgoing webhooks. */
 @Module({
-    imports: [ChannelModule, MessagingModule, CommerceEventsModule, BullModule.registerQueue({ name: WEBHOOK_QUEUE })],
+    imports: [BillingModule, ChannelModule, MessagingModule, CommerceEventsModule, BullModule.registerQueue({ name: WEBHOOK_QUEUE })],
     controllers: [DeveloperController, PublicApiController],
     providers: [ApiKeysService, ApiKeyGuard, PublicApiService, WebhooksService, WebhooksProcessor],
     exports: [WebhooksService],

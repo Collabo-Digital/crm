@@ -8,7 +8,7 @@ import { READ_ONLY_PREFIX } from './entitlements';
 import { EntitlementsService } from './entitlements.service';
 
 /** Requests that only read: they are never refused. */
-const READING_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+export const READING_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
 /**
  * A workspace whose subscription no longer pays for it, or that never
