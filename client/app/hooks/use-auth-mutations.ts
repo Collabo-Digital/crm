@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { isAxiosError } from "axios";
@@ -17,6 +17,9 @@ import type {
   ForgotPasswordRequest,
   ResetPasswordRequest,
   AcceptInviteRequest,
+  RequestAccessRequest,
+  ActivateAccountRequest,
+  VerifyEmailResponse,
 } from "~/types/api";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -112,23 +115,53 @@ export function useLoginMutation(next?: string | null) {
 // ─── Email Verification ─────────────────────────────────────────────────────
 
 /** Mutation hook for email verification via OTP code. Sets auth state on success. */
-export function useVerifyEmailMutation(next?: string | null) {
+/** Puts a verified account's session in the store and opens where it goes next. */
+function useSignInVerified(next?: string | null) {
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
 
+  return (data: VerifyEmailResponse, message: string) => {
+    setAuth(data.user, data.accessToken, data.refreshToken, data.organizations);
+    // Backend returns flat orgs: { id, name, slug, type, role }
+    const orgId = initialOrgId(data.accessToken, data.organizations);
+    if (orgId) useAuthStore.getState().setCurrentOrg(orgId);
+    toast.success(message);
+    // Without a workspace yet, AuthGuard sends them through onboarding and
+    // opens this page after it.
+    navigate(safeNext(next) ?? resolvePostAuthRoute(data.nextStep));
+  };
+}
+
+export function useVerifyEmailMutation(next?: string | null) {
+  const signInVerified = useSignInVerified(next);
+
   return useMutation({
     mutationFn: (data: VerifyEmailRequest) => authService.verifyEmail(data),
-    onSuccess: (data) => {
-      setAuth(data.user, data.accessToken, data.refreshToken, data.organizations);
-      // Backend returns flat orgs: { id, name, slug, type, role }
-      const orgId = initialOrgId(data.accessToken, data.organizations);
-      if (orgId) useAuthStore.getState().setCurrentOrg(orgId);
-      toast.success("Email verified successfully!");
-      // Without a workspace yet, AuthGuard sends them through onboarding and
-      // opens this page after it.
-      navigate(safeNext(next) ?? resolvePostAuthRoute(data.nextStep));
-    },
+    onSuccess: (data) => signInVerified(data, "Email verified successfully!"),
     onError: (error) => handleMutationError(error),
+  });
+}
+
+/** Whether sign-up is open, or the page shows the Request access form. */
+export function useAuthConfig() {
+  return useQuery({ queryKey: ["auth", "config"], queryFn: authService.getConfig, staleTime: 5 * 60_000 });
+}
+
+export function useRequestAccessMutation() {
+  return useMutation({
+    mutationFn: (data: RequestAccessRequest) => authService.requestAccess(data),
+    onError: (error) => handleMutationError(error, "Your request could not be sent. Try again."),
+  });
+}
+
+/** Sets the password from an approved access link, then signs the new account in. */
+export function useActivateMutation() {
+  const signInVerified = useSignInVerified();
+
+  return useMutation({
+    mutationFn: (data: ActivateAccountRequest) => authService.activate(data),
+    onSuccess: (data) => signInVerified(data, "Your account is ready."),
+    onError: (error) => handleMutationError(error, "Your account could not be created. Try again."),
   });
 }
 

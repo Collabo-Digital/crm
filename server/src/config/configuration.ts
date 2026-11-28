@@ -226,6 +226,8 @@ export default () => ({
         ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
     },
     encryptionKey: process.env.ENCRYPTION_KEY || undefined,
+    // Sign-up is closed: new customers request access and are approved by the Collabo team.
+    accessRequired: process.env.ACCESS_REQUIRED === 'true',
     superAdminEmails: (process.env.SUPER_ADMIN_EMAILS || '')
         .split(',')
         .map((e) => e.trim().toLowerCase())

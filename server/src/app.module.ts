@@ -76,6 +76,8 @@ import { PackingModule } from './packing/packing.module';
       useFactory: (config: ConfigService) => ({
         throttlers: [{ ttl: 60000, limit: 60 }],
         storage: new ThrottlerStorageRedisService(config.get<string>('redis.url')),
+        // Shown to people as-is: the library's default is "ThrottlerException: Too Many Requests".
+        errorMessage: 'Too many tries. Wait a minute and try again.',
       }),
     }),
     // Only mount the static SPA when explicitly enabled.

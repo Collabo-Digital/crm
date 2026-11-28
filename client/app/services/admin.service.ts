@@ -1,5 +1,5 @@
 import { apiClient } from "~/lib/api-client";
-import type { AuthOrganization, BillingPlan, EntitlementOverrides, PaginatedResponse, SubscriptionStatus, User } from "~/types/api";
+import type { AccessRequestStatus, AuthOrganization, BillingPlan, EntitlementOverrides, PaginatedResponse, SubscriptionStatus, User } from "~/types/api";
 
 // ─── Types mirroring the NestJS AdminController responses ──────────────────
 
@@ -52,6 +52,27 @@ export interface AdminUserDetail {
     deletedAt: string | null;
     isSuperAdmin: boolean;
     memberships: AdminUserMembership[];
+}
+
+/** One row of the waitlist (Admin › Access requests). */
+export interface AdminAccessRequest {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    companyName: string;
+    website: string | null;
+    status: AccessRequestStatus;
+    activationExpiresAt: string | null;
+    reviewedAt: string | null;
+    createdAt: string;
+}
+
+/** Free months to give with an approval. */
+export interface AccessFreeMonths {
+    freePlan: BillingPlan;
+    freeMonths: number;
 }
 
 export interface ImpersonationResponse {
@@ -126,4 +147,20 @@ export const adminService = {
         apiClient
             .post<{ cancelled: true }>(`/billing/organizations/${organizationId}/cancel-subscription`, {})
             .then((r) => r.data),
+
+    listAccessRequests: (params: { page: number; limit?: number; search?: string; status: AccessRequestStatus }) =>
+        apiClient
+            .get<PaginatedResponse<AdminAccessRequest>>("/admin/access-requests", { params })
+            .then((r) => r.data),
+
+    /** Approves and emails the sign-up link; free months, when given, become a free-months grant. */
+    approveAccessRequest: (requestId: string, freeMonths: AccessFreeMonths | null) =>
+        apiClient.post(`/admin/access-requests/${requestId}/approve`, freeMonths ?? {}).then((r) => r.data),
+
+    rejectAccessRequest: (requestId: string) =>
+        apiClient.post(`/admin/access-requests/${requestId}/reject`, {}).then((r) => r.data),
+
+    /** A new sign-up link for an approved request; the old link stops working. */
+    resendAccessLink: (requestId: string) =>
+        apiClient.post(`/admin/access-requests/${requestId}/resend`, {}).then((r) => r.data),
 };

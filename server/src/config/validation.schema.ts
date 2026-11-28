@@ -75,6 +75,7 @@ export const validationSchema = Joi.object({
     WHATSAPP_MESSAGING_CONCURRENCY: Joi.number().integer().min(1).max(10).optional(),
     SUPER_ADMIN_EMAILS: Joi.string().allow('').optional(),
     BILLING_REQUIRED: Joi.string().valid('true', 'false').optional(),
+    ACCESS_REQUIRED: Joi.string().valid('true', 'false').optional(),
     RAZORPAY_KEY_ID: Joi.string().optional(),
     RAZORPAY_KEY_SECRET: Joi.string().optional(),
     RAZORPAY_WEBHOOK_SECRET: Joi.string().optional(),

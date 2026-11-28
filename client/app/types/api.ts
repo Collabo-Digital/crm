@@ -404,6 +404,30 @@ export interface VerifyEmailRequest {
   code: string;
 }
 
+/** The waitlist: sign-up is closed and new customers request access. */
+export type AccessRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "ACTIVATED";
+
+export interface RequestAccessRequest {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  companyName: string;
+  website?: string;
+}
+
+/** Who an approved access link is for, shown on the set-password page. */
+export interface ActivationDetails {
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export interface ActivateAccountRequest {
+  token: string;
+  password: string;
+}
+
 /** Payload for re-sending the email verification code. */
 export interface ResendVerificationRequest {
   userId: string;

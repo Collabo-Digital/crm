@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { AccessRequestsService } from '../auth/access-requests.service';
 import { AuthService } from '../auth/auth.service';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
@@ -12,6 +13,7 @@ describe('AdminController', () => {
             providers: [
                 { provide: AdminService, useValue: {} },
                 { provide: AuthService, useValue: {} },
+                { provide: AccessRequestsService, useValue: {} },
             ],
         }).compile();
 

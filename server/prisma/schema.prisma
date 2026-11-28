@@ -4152,6 +4152,39 @@ model FreePlanGrant {
   @@map("free_plan_grants")
 }
 
+enum AccessRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ACTIVATED
+}
+
+/// Someone asking for an account while sign-up is closed (ACCESS_REQUIRED).
+/// Approving emails a one-time link; free months, when given, are a FreePlanGrant.
+model AccessRequest {
+  id                  String              @id @default(cuid())
+  /// Lower-cased, as users.email is.
+  email               String              @unique
+  firstName           String              @map("first_name")
+  lastName            String              @map("last_name")
+  phone               String
+  companyName         String              @map("company_name")
+  website             String?
+  status              AccessRequestStatus @default(PENDING)
+  /// sha256 of the emailed link's token. The raw token is never stored.
+  activationTokenHash String?             @unique @map("activation_token_hash")
+  activationExpiresAt DateTime?           @map("activation_expires_at")
+  reviewedById        String?             @map("reviewed_by_id")
+  reviewedAt          DateTime?           @map("reviewed_at")
+  /// The account made from this request.
+  userId              String?             @map("user_id")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("access_requests")
+}
+
 enum UsageBillStatus {
   PROCESSING
   /// Nothing over the plan's allowance, or too little to charge.

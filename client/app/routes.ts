@@ -23,6 +23,7 @@ export default [
     route("auth/forgot-password", "routes/auth/forgot-password.tsx"),
     route("auth/reset-password", "routes/auth/reset-password.tsx"),
     route("auth/invite", "routes/auth/invite.tsx"),
+    route("auth/activate", "routes/auth/activate.tsx"),
   ]),
 
   // The setup wizard. "/onboarding" forwards to the step to resume at, and so
@@ -134,6 +135,7 @@ export default [
     // Super admin (Collabo team only) — guarded inside the route components.
     route("admin/users", "routes/app/admin/users.tsx"),
     route("admin/users/:userId", "routes/app/admin/user-detail.tsx"),
+    route("admin/access-requests", "routes/app/admin/access-requests.tsx"),
     // Any other URL: a not-found page that keeps the navbar, rather than the
     // root error page with nowhere to go.
     route("*", "routes/app/not-found.tsx"),

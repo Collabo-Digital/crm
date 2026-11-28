@@ -287,6 +287,66 @@ export class EmailService implements OnModuleInit {
         );
     }
 
+    /** The Collabo team: a new access request is waiting for review. */
+    async sendAccessRequestToTeam(
+        teamEmails: string[],
+        accessRequest: { firstName: string; lastName: string; email: string; phone: string; companyName: string; website: string | null },
+    ): Promise<void> {
+        const reviewLink = `${this.frontendUrl}/admin/access-requests`;
+        const applicant = `${accessRequest.firstName} ${accessRequest.lastName}`;
+        if (this.isDev || teamEmails.length === 0) {
+            const reason = this.isDev ? 'DEV' : 'NO SUPER_ADMIN_EMAILS';
+            this.logger.log(`[${reason}] New access request from ${applicant} (${accessRequest.companyName}): ${reviewLink}`);
+            return;
+        }
+        const websiteSuffix = accessRequest.website ? ` · ${this.escape(accessRequest.website)}` : '';
+        await this.send(
+            {
+                to: teamEmails,
+                subject: `New access request from ${applicant} (${accessRequest.companyName})`,
+                html: this.layout(`
+                    <h2 style="margin: 0 0 12px 0; font-size: 22px;">New access request</h2>
+                    <p><strong>${this.escape(applicant)}</strong> from <strong>${this.escape(accessRequest.companyName)}</strong></p>
+                    <p>${this.escape(accessRequest.email)} · ${this.escape(accessRequest.phone)}${websiteSuffix}</p>
+                    ${this.button(reviewLink, 'Review request')}
+                `),
+            },
+            'access-request',
+        );
+    }
+
+    /** The approved customer: a one-time link to set a password, with any free months. */
+    async sendAccessApproved(params: {
+        to: string;
+        firstName: string;
+        token: string;
+        freeMonths: { planName: string; months: number } | null;
+    }): Promise<void> {
+        const { to, firstName, token, freeMonths } = params;
+        const activationLink = `${this.frontendUrl}/auth/activate?token=${token}`;
+        if (this.isDev) {
+            this.logger.log(`[DEV] Access approved for ${to}: ${activationLink}`);
+            return;
+        }
+        const freeMonthsLine = freeMonths
+            ? `<p><strong>${this.escape(freeMonths.planName)} is free for ${freeMonths.months} ${freeMonths.months === 1 ? 'month' : 'months'}.</strong> You set up your payment method when you choose your plan; nothing is charged until the free months end.</p>`
+            : '';
+        await this.send(
+            {
+                to,
+                subject: 'Your Collabo account is ready',
+                html: this.layout(`
+                    <h2 style="margin: 0 0 12px 0; font-size: 22px;">Your access is approved</h2>
+                    <p>Hi ${this.escape(firstName)}, your Collabo account is ready to set up.</p>
+                    ${freeMonthsLine}
+                    ${this.button(activationLink, 'Set your password')}
+                    <p>This link works once and expires in 7 days.</p>
+                `),
+            },
+            'access-approved',
+        );
+    }
+
     /**
      * A workspace that has never subscribed: its owner must choose a plan by
      * `subscribeBy`, or the workspace becomes read-only. The date is shown in
