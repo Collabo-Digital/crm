@@ -315,11 +315,14 @@ export class OrderService {
     if (query.search) {
       const searchTerm = query.search.trim();
       const orderNum = parseInt(searchTerm, 10);
+      // order_number is INT4: a longer number (a phone) can't be an order
+      // number, and binding it makes Postgres reject the whole query.
+      const isOrderNumber = orderNum >= 0 && orderNum <= 2_147_483_647;
       const phoneMatches = await this.orderIdsByPhone(orgId, searchTerm);
 
       where.OR = [
         // Search by order number (if numeric)
-        ...(isNaN(orderNum) ? [] : [{ orderNumber: orderNum }]),
+        ...(isOrderNumber ? [{ orderNumber: orderNum }] : []),
         // Search by order name (#1001)
         { name: { contains: searchTerm, mode: 'insensitive' as const } },
         // Search by customer name
