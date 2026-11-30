@@ -461,6 +461,17 @@ describe('OrderService.findAll phone search', () => {
     const { where } = prisma.order.findMany.mock.calls[0][0];
     expect(where.OR.some((c: any) => 'id' in c)).toBe(false);
   });
+
+  it('skips the order-number match for a number too big for order_number', async () => {
+    const { service, prisma } = build();
+    await service.findAll(ORG, { search: '9961607876' } as any);
+    await service.findAll(ORG, { search: '4706' } as any);
+
+    const [phone, order] = prisma.order.findMany.mock.calls.map((c: any) => c[0].where.OR);
+    expect(phone.some((c: any) => 'orderNumber' in c)).toBe(false);
+    expect(phone).toEqual(expect.arrayContaining([{ id: { in: ['ord_1', 'ord_2'] } }]));
+    expect(order).toEqual(expect.arrayContaining([{ orderNumber: 4706 }]));
+  });
 });
 
 describe('OrderService.findAll payment filter', () => {
