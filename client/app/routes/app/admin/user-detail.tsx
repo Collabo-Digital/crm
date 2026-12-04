@@ -13,9 +13,14 @@ import {
 } from "lucide-react";
 import {
     useAdminUserDetail,
+    useCancelSubscriptionMutation,
     useImpersonate,
+    useSetEntitlementOverridesMutation,
+    useSetSubscribeByMutation,
     useUserModerationMutations,
 } from "~/hooks/use-admin-queries";
+import { formatDate } from "~/lib/format-date";
+import type { AdminUserMembership } from "~/services/admin.service";
 import { useAuthStore } from "~/stores/auth.store";
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
@@ -36,6 +41,10 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Input } from "~/components/ui/input";
+import { LIMIT_NAME, PlanExceptionsDialog } from "~/components/app/admin/plan-exceptions-dialog";
+import { PLAN_FEATURE_NAME } from "~/lib/plan-features";
+import type { PlanFeature } from "~/types/api";
 import { EmptyState } from "~/components/app/empty-state";
 
 export function meta() {
@@ -75,10 +84,44 @@ const CONFIRM_LABELS: Record<
     },
 };
 
+const PLAN_NAME: Record<AdminUserMembership["billingPlan"], string> = {
+    BASIC: "Basic",
+    GROWTH: "Growth",
+    ADVANCE: "Enterprise",
+};
+
+/** One line on what the workspace pays for: "Growth · renews 18 Dec 2026", or that it pays for nothing. */
+function billingLine(membership: AdminUserMembership): string {
+    if (!membership.subscriptionStatus) {
+        return membership.subscribeBy ? `No subscription · must choose a plan by ${formatDate(membership.subscribeBy)}` : "No subscription · no deadline";
+    }
+    const planName = PLAN_NAME[membership.billingPlan];
+    if (!membership.hasLiveSubscription) return `${planName} · subscription ended`;
+    const isInFreeMonths = !!membership.trialEndsAt && new Date(membership.trialEndsAt).getTime() > Date.now();
+    if (isInFreeMonths) return `${planName} · free until ${formatDate(membership.trialEndsAt)}`;
+    if (membership.subscriptionStatus === "ACTIVE" && membership.currentPeriodEnd) {
+        return `${planName} · renews ${formatDate(membership.currentPeriodEnd)}`;
+    }
+    return `${planName} · ${membership.subscriptionStatus.toLowerCase()}`;
+}
+
+/** "Exceptions: Team seats: 8 · Broadcasts on", or null when the workspace follows its plan. */
+function exceptionsLine(membership: AdminUserMembership): string | null {
+    const overrides = membership.entitlementOverrides;
+    if (!overrides) return null;
+    const limitParts = Object.entries(overrides.limits ?? {}).map(
+        ([limitKey, limitValue]) => `${LIMIT_NAME[limitKey as keyof typeof LIMIT_NAME]}: ${limitValue === null ? "unlimited" : limitValue}`,
+    );
+    const featureParts = Object.entries(overrides.features ?? {}).map(
+        ([feature, isOn]) => `${PLAN_FEATURE_NAME[feature as PlanFeature]} ${isOn ? "on" : "off"}`,
+    );
+    return `Exceptions: ${[...limitParts, ...featureParts].join(" · ")}`;
+}
+
 /**
  * Super-admin user detail page.
  *
- * - Profile snapshot + memberships
+ * - Profile snapshot + memberships, each with its plan and a Cancel subscription action
  * - "Log in as this user" → org picker → impersonation start
  * - Moderation actions behind a confirm dialog
  */
@@ -91,6 +134,35 @@ export default function UserDetailPage() {
     const impersonate = useImpersonate();
     const moderation = useUserModerationMutations(userId);
     const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+    const cancelSubscription = useCancelSubscriptionMutation(userId);
+    const [membershipToCancel, setMembershipToCancel] = useState<AdminUserMembership | null>(null);
+    // A workspace that never subscribed: the date it must choose a plan by.
+    const setSubscribeBy = useSetSubscribeByMutation(userId);
+    const [membershipToSetDateFor, setMembershipToSetDateFor] = useState<AdminUserMembership | null>(null);
+    const [typedSubscribeByDate, setTypedSubscribeByDate] = useState("");
+    const setEntitlementOverrides = useSetEntitlementOverridesMutation(userId);
+    // The workspace whose exceptions to its plan are being edited.
+    const [membershipToEditExceptionsFor, setMembershipToEditExceptionsFor] = useState<AdminUserMembership | null>(null);
+
+    function openSubscribeByDialog(membership: AdminUserMembership) {
+        // The date field speaks YYYY-MM-DD in the browser's own time zone.
+        setTypedSubscribeByDate(membership.subscribeBy ? new Date(membership.subscribeBy).toLocaleDateString("en-CA") : "");
+        setMembershipToSetDateFor(membership);
+    }
+
+    function saveSubscribeBy(subscribeByDate: string | null) {
+        if (!membershipToSetDateFor) return;
+        setSubscribeBy.mutate({
+            organizationId: membershipToSetDateFor.organizationId,
+            // The workspace has until the end of that day.
+            subscribeBy: subscribeByDate ? new Date(`${subscribeByDate}T23:59:59`).toISOString() : null,
+        });
+        setMembershipToSetDateFor(null);
+    }
+
+    // A date before today locks the workspace as soon as it is saved, so the super admin confirms it.
+    const todayInBrowser = new Date().toLocaleDateString("en-CA");
+    const isSubscribeByInPast = !!typedSubscribeByDate && typedSubscribeByDate < todayInBrowser;
 
     if (!me?.isSuperAdmin || impersonatedBy) {
         return (
@@ -268,20 +340,47 @@ export default function UserDetailPage() {
                     />
                 ) : (
                     <ul className="divide-y">
-                        {user.memberships.map((m) => (
+                        {user.memberships.map((membership) => (
                             <li
-                                key={m.organizationId}
+                                key={membership.organizationId}
                                 className="flex items-center justify-between py-3 text-sm"
                             >
                                 <div>
-                                    <p className="font-medium">{m.orgName}</p>
+                                    <p className="font-medium">{membership.orgName}</p>
                                     <p className="text-xs text-gray-500">
-                                        {m.orgSlug} · {m.orgType}
+                                        {membership.orgSlug} · {membership.orgType}
                                     </p>
+                                    <p className="text-xs text-gray-500">{billingLine(membership)}</p>
+                                    {membership.entitlementOverrides && (
+                                        <p className="text-xs text-gray-500">{exceptionsLine(membership)}</p>
+                                    )}
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <Badge variant="outline">{m.role}</Badge>
-                                    {!m.isActive && (
+                                    {membership.hasLiveSubscription && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={cancelSubscription.isPending}
+                                            onClick={() => setMembershipToCancel(membership)}
+                                        >
+                                            Cancel subscription
+                                        </Button>
+                                    )}
+                                    {!membership.subscriptionStatus && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={setSubscribeBy.isPending}
+                                            onClick={() => openSubscribeByDialog(membership)}
+                                        >
+                                            Subscribe-by date
+                                        </Button>
+                                    )}
+                                    <Button variant="outline" size="sm" onClick={() => setMembershipToEditExceptionsFor(membership)}>
+                                        Plan exceptions
+                                    </Button>
+                                    <Badge variant="outline">{membership.role}</Badge>
+                                    {!membership.isActive && (
                                         <Badge variant="secondary" className="text-[10px]">
                                             inactive
                                         </Badge>
@@ -348,6 +447,98 @@ export default function UserDetailPage() {
                                     {moderation[confirm].isPending
                                         ? "Working..."
                                         : CONFIRM_LABELS[confirm].cta}
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={!!membershipToSetDateFor} onOpenChange={(open) => !open && setMembershipToSetDateFor(null)}>
+                <DialogContent>
+                    {membershipToSetDateFor && (
+                        <>
+                            <DialogHeader>
+                                <DialogTitle>Subscribe-by date for {membershipToSetDateFor.orgName}</DialogTitle>
+                                <DialogDescription>
+                                    This workspace has not subscribed. Until this date its owner and admins see a
+                                    reminder; after it the workspace is read-only until its owner chooses a plan.
+                                    With no deadline it stays open and sees no reminder.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <Input
+                                type="date"
+                                value={typedSubscribeByDate}
+                                onChange={(event) => setTypedSubscribeByDate(event.target.value)}
+                                aria-label="Subscribe-by date"
+                            />
+                            {isSubscribeByInPast && (
+                                <p className="text-sm text-amber-700 dark:text-amber-400">
+                                    This date has already passed. Saving it makes the workspace read-only at once, until its owner chooses a plan.
+                                </p>
+                            )}
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setMembershipToSetDateFor(null)}>
+                                    Cancel
+                                </Button>
+                                {membershipToSetDateFor.subscribeBy && (
+                                    <Button variant="outline" onClick={() => saveSubscribeBy(null)}>
+                                        No deadline
+                                    </Button>
+                                )}
+                                <Button
+                                    variant={isSubscribeByInPast ? "destructive" : "default"}
+                                    disabled={!typedSubscribeByDate}
+                                    onClick={() => saveSubscribeBy(typedSubscribeByDate)}
+                                >
+                                    {isSubscribeByInPast ? "Save and lock now" : "Save date"}
+                                </Button>
+                            </DialogFooter>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            {membershipToEditExceptionsFor && (
+                <PlanExceptionsDialog
+                    membership={membershipToEditExceptionsFor}
+                    isSaving={setEntitlementOverrides.isPending}
+                    onSave={(overrides) =>
+                        setEntitlementOverrides.mutate(
+                            { organizationId: membershipToEditExceptionsFor.organizationId, overrides },
+                            // Closed only once saved, so a refusal keeps the choices for another try.
+                            { onSuccess: () => setMembershipToEditExceptionsFor(null) },
+                        )
+                    }
+                    onClose={() => setMembershipToEditExceptionsFor(null)}
+                />
+            )}
+
+            <Dialog open={!!membershipToCancel} onOpenChange={(open) => !open && setMembershipToCancel(null)}>
+                <DialogContent>
+                    {membershipToCancel && (
+                        <>
+                            <DialogHeader>
+                                <DialogTitle>Cancel this subscription?</DialogTitle>
+                                <DialogDescription>
+                                    The {PLAN_NAME[membershipToCancel.billingPlan]} subscription of{" "}
+                                    {membershipToCancel.orgName} ends now and is not charged again. Nothing is
+                                    refunded for the days left, and a plan change in progress is cancelled with
+                                    it. The workspace keeps working. This cannot be undone.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setMembershipToCancel(null)}>
+                                    Keep subscription
+                                </Button>
+                                <Button
+                                    variant="destructive"
+                                    onClick={() => {
+                                        cancelSubscription.mutate(membershipToCancel.organizationId);
+                                        setMembershipToCancel(null);
+                                    }}
+                                >
+                                    Cancel subscription
                                 </Button>
                             </DialogFooter>
                         </>

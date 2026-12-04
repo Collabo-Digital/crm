@@ -3,7 +3,7 @@ import { IsEnum, IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } fr
 import { IsIanaTimeZone } from '../../common/validators/is-iana-timezone.validator';
 
 // Used for creating an ORGANIZATION type org.
-// Personal workspace creation uses POST /organizations/personal (see CreatePersonalDto).
+// Personal workspace creation uses POST /organizations/personal, which reads no body.
 export class CreateOrganizationDto {
     // Organization display name — shown in the dashboard header
     @IsString()

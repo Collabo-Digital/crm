@@ -11,6 +11,7 @@ import { CatalogPanel, type CatalogDrop } from "~/components/app/inbox/catalog-p
 import { ChatDropZone } from "~/components/app/inbox/chat-drop-zone";
 import { ContactPanel } from "~/components/app/inbox/contact-panel";
 import { GroupSidePanel } from "~/components/app/inbox/group-side-panel";
+import { PlanFeatureGate } from "~/components/app/plan-feature-gate";
 import { ConversationEmpty } from "~/components/app/inbox/conversation-empty";
 import { ConversationList } from "~/components/app/inbox/conversation-list";
 import { ThreadSkeleton } from "~/components/app/inbox/conversation-skeletons";
@@ -543,7 +544,9 @@ export default function InboxPage() {
         {conversation && (
           <div className={cn("min-h-0 flex-col border-l", showPanel ? "hidden lg:flex" : "hidden")}>
             {conversation.contact.isGroup ? (
-              <GroupSidePanel groupId={conversation.group?.id} className="flex-1" />
+              <PlanFeatureGate feature="whatsappGroups">
+                <GroupSidePanel groupId={conversation.group?.id} className="flex-1" />
+              </PlanFeatureGate>
             ) : (
               <>
                 {sideTabs}
@@ -590,7 +593,9 @@ export default function InboxPage() {
               </SheetDescription>
             </SheetHeader>
             {conversation.contact.isGroup ? (
-              <GroupSidePanel groupId={conversation.group?.id} className="min-h-0 flex-1" />
+              <PlanFeatureGate feature="whatsappGroups">
+                <GroupSidePanel groupId={conversation.group?.id} className="min-h-0 flex-1" />
+              </PlanFeatureGate>
             ) : (
               <>
                 {sideTabs}

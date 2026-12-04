@@ -605,7 +605,7 @@ export default function LabelsPrintPage() {
               title="We couldn't prepare the labels"
               body="Nothing was printed. Try again — your label settings are saved."
             >
-              <Button variant="accent" size="sm" onClick={() => labels.refetch()}>
+              <Button allowWhenReadOnly variant="accent" size="sm" onClick={() => labels.refetch()}>
                 <RefreshCw className="size-3.5" />
                 Try again
               </Button>

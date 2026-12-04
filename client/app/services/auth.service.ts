@@ -17,6 +17,9 @@ import type {
   AcceptInviteResponse,
   SwitchOrgRequest,
   SwitchOrgResponse,
+  RequestAccessRequest,
+  ActivationDetails,
+  ActivateAccountRequest,
 } from "~/types/api";
 
 /**
@@ -61,6 +64,22 @@ export const authService = {
     apiClient
       .post<AcceptInviteResponse>("/auth/invite/accept", data)
       .then((response) => response.data),
+
+  /** Whether sign-up is open, or new customers request access (the waitlist). */
+  getConfig: () =>
+    apiClient.get<{ accessRequired: boolean }>("/auth/config").then((response) => response.data),
+
+  requestAccess: (data: RequestAccessRequest) =>
+    apiClient.post<{ received: true }>("/auth/access-request", data).then((response) => response.data),
+
+  getActivation: (token: string) =>
+    apiClient
+      .get<ActivationDetails>(`/auth/activate/${encodeURIComponent(token)}`)
+      .then((response) => response.data),
+
+  /** Sets the password from an approved access link; the account comes back signed in. */
+  activate: (data: ActivateAccountRequest) =>
+    apiClient.post<VerifyEmailResponse>("/auth/activate", data).then((response) => response.data),
 
   /** Revoke this session's refresh token on the server. */
   logout: (refreshToken: string) =>

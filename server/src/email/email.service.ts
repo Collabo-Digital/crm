@@ -115,10 +115,11 @@ export class EmailService implements OnModuleInit {
             .trim();
     }
 
-    private async send(options: SendMailOptions, context: string): Promise<void> {
+    /** Sends with one retry. False when the email did not go: a failure is logged, never thrown. */
+    private async send(options: SendMailOptions, context: string): Promise<boolean> {
         if (!this.transporter) {
             this.logger.warn(`[${context}] Skipped — SMTP not configured.`);
-            return;
+            return false;
         }
         const payload: SendMailOptions = {
             ...options,
@@ -131,16 +132,19 @@ export class EmailService implements OnModuleInit {
         try {
             await this.transporter.sendMail(payload);
             this.logger.log(`[${context}] Email sent to ${payload.to}`);
+            return true;
         } catch (err) {
             this.logger.warn(`[${context}] First attempt failed, retrying once...`, err as Error);
             try {
                 await this.transporter.sendMail(payload);
                 this.logger.log(`[${context}] Email sent to ${payload.to} (after retry)`);
+                return true;
             } catch (retryErr) {
                 this.logger.error(
                     `[${context}] Failed to send email to ${payload.to}`,
                     retryErr as Error,
                 );
+                return false;
             }
         }
     }
@@ -281,5 +285,117 @@ export class EmailService implements OnModuleInit {
             },
             'team-invite',
         );
+    }
+
+    /** The Collabo team: a new access request is waiting for review. */
+    async sendAccessRequestToTeam(
+        teamEmails: string[],
+        accessRequest: { firstName: string; lastName: string; email: string; phone: string; companyName: string; website: string | null },
+    ): Promise<void> {
+        const reviewLink = `${this.frontendUrl}/admin/access-requests`;
+        const applicant = `${accessRequest.firstName} ${accessRequest.lastName}`;
+        if (this.isDev || teamEmails.length === 0) {
+            const reason = this.isDev ? 'DEV' : 'NO SUPER_ADMIN_EMAILS';
+            this.logger.log(`[${reason}] New access request from ${applicant} (${accessRequest.companyName}): ${reviewLink}`);
+            return;
+        }
+        const websiteSuffix = accessRequest.website ? ` · ${this.escape(accessRequest.website)}` : '';
+        await this.send(
+            {
+                to: teamEmails,
+                subject: `New access request from ${applicant} (${accessRequest.companyName})`,
+                html: this.layout(`
+                    <h2 style="margin: 0 0 12px 0; font-size: 22px;">New access request</h2>
+                    <p><strong>${this.escape(applicant)}</strong> from <strong>${this.escape(accessRequest.companyName)}</strong></p>
+                    <p>${this.escape(accessRequest.email)} · ${this.escape(accessRequest.phone)}${websiteSuffix}</p>
+                    ${this.button(reviewLink, 'Review request')}
+                `),
+            },
+            'access-request',
+        );
+    }
+
+    /** The approved customer: a one-time link to set a password, with any free months. */
+    async sendAccessApproved(params: {
+        to: string;
+        firstName: string;
+        token: string;
+        freeMonths: { planName: string; months: number } | null;
+    }): Promise<void> {
+        const { to, firstName, token, freeMonths } = params;
+        const activationLink = `${this.frontendUrl}/auth/activate?token=${token}`;
+        if (this.isDev) {
+            this.logger.log(`[DEV] Access approved for ${to}: ${activationLink}`);
+            return;
+        }
+        const freeMonthsLine = freeMonths
+            ? `<p><strong>${this.escape(freeMonths.planName)} is free for ${freeMonths.months} ${freeMonths.months === 1 ? 'month' : 'months'}.</strong> You set up your payment method when you choose your plan; nothing is charged until the free months end.</p>`
+            : '';
+        await this.send(
+            {
+                to,
+                subject: 'Your Collabo account is ready',
+                html: this.layout(`
+                    <h2 style="margin: 0 0 12px 0; font-size: 22px;">Your access is approved</h2>
+                    <p>Hi ${this.escape(firstName)}, your Collabo account is ready to set up.</p>
+                    ${freeMonthsLine}
+                    ${this.button(activationLink, 'Set your password')}
+                    <p>This link works once and expires in 7 days.</p>
+                `),
+            },
+            'access-approved',
+        );
+    }
+
+    /**
+     * A workspace that has never subscribed: its owner must choose a plan by
+     * `subscribeBy`, or the workspace becomes read-only. The date is shown in
+     * the workspace's own time zone. False when the email did not go.
+     */
+    async sendSubscribeByReminder(params: {
+        to: string;
+        workspaceName: string;
+        subscribeBy: Date;
+        daysLeft: number;
+        timeZone: string;
+    }): Promise<boolean> {
+        const { to, workspaceName, subscribeBy, daysLeft, timeZone } = params;
+        const billingLink = `${this.frontendUrl}/settings/billing`;
+        const deadline = this.formatDate(subscribeBy, timeZone);
+        const subject =
+            daysLeft <= 1
+                ? `Last day to choose a plan for ${workspaceName}`
+                : daysLeft <= 3
+                  ? `${daysLeft} days left to choose a plan for ${workspaceName}`
+                  : `Choose a plan for ${workspaceName} by ${deadline}`;
+
+        if (this.isDev) {
+            this.logger.log(`[DEV] Subscribe-by reminder for ${to} (${workspaceName}, ${daysLeft} day${daysLeft === 1 ? '' : 's'} left, by ${deadline}): ${billingLink}`);
+            return true;
+        }
+
+        return this.send(
+            {
+                to,
+                subject,
+                html: this.layout(`
+                    <h2 style="margin: 0 0 12px 0; font-size: 22px;">Choose a plan by ${deadline}</h2>
+                    <p><strong>${this.escape(workspaceName)}</strong> does not have a plan yet. Choose one by <strong>${deadline}</strong> to keep using Collabo.</p>
+                    <p>After that date the workspace becomes read-only: your team can still sign in and see everything, but nothing can be changed or sent until a plan is chosen. Nothing is deleted.</p>
+                    ${this.button(billingLink, 'Choose a plan')}
+                `),
+            },
+            'subscribe-by-reminder',
+        );
+    }
+
+    /** "23 Dec 2026" in the given time zone, or in UTC when the zone is not a real one. */
+    private formatDate(date: Date, timeZone: string): string {
+        const format = (zone: string) => date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: zone });
+        try {
+            return format(timeZone);
+        } catch {
+            return format('UTC');
+        }
     }
 }

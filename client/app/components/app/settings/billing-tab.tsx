@@ -1,11 +1,28 @@
 import { useState } from "react";
-import { CreditCard, ExternalLink } from "lucide-react";
+import { CreditCard, ExternalLink, Loader2 } from "lucide-react";
 
 import { CurrencyToggle, formatCount, formatMinor, formatPrice, PlanCards, PRICING_NOTE } from "~/components/billing/plan-cards";
-import { useBillingPlans, useBillingUsage } from "~/hooks/use-billing";
+import { ConfirmChangeDialog } from "~/components/app/settings/confirm-change-dialog";
+import { KeepSeatsDialog } from "~/components/app/settings/keep-seats-dialog";
+import { Button } from "~/components/ui/button";
+import { useBillingPlans, useBillingUsage, useEntitlements, useOnboardingPlan } from "~/hooks/use-billing";
+import { usePlanChange, useSubscribeWorkspace } from "~/hooks/use-billing-mutations";
+import { useCurrentRole } from "~/hooks/use-current-role";
 import { formatDate } from "~/lib/format-date";
 import { cn } from "~/lib/utils";
-import type { BillingCurrency, BillingUsage, PlanAllowance, PricingPlan, SubscriptionStatus, UsageBill, UsageBillStatus, UsageChargeLine } from "~/types/api";
+import type {
+  BillingCurrency,
+  BillingPlan,
+  BillingPlansResponse,
+  BillingUsage,
+  PlanAllowance,
+  PlanChangePreview,
+  PricingPlan,
+  SubscriptionStatus,
+  UsageBill,
+  UsageBillStatus,
+  UsageChargeLine,
+} from "~/types/api";
 import { platformOffered } from "~/lib/channel-providers";
 
 /** The tab's icon, so Settings needs no icon import of its own. */
@@ -91,7 +108,9 @@ function UsageMeters({ usage, plan, currency }: { usage: BillingUsage; plan: Pri
   return (
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
       <Meter label="Conversations" used={usage.conversations} allowance={plan?.conversations ?? null} currency={currency} unit="conversations" />
-      <Meter label="WhatsApp calling minutes" used={usage.callingMinutes} allowance={plan?.callingMinutes ?? null} currency={currency} unit="minutes" />
+      {plan?.features?.whatsappCalling !== false && (
+        <Meter label="WhatsApp calling minutes" used={usage.callingMinutes} allowance={plan?.callingMinutes ?? null} currency={currency} unit="minutes" />
+      )}
       <Meter label="Team members" used={usage.members} allowance={plan?.members ?? null} currency={currency} unit="members" />
       {(platformOffered("INSTAGRAM") || usage.instagramAccounts > 0) && (
         <Meter label="Instagram accounts" used={usage.instagramAccounts} allowance={null} currency={currency} unit="accounts" />
@@ -119,14 +138,69 @@ function BillRow({ bill }: { bill: UsageBill }) {
   );
 }
 
+/** The confirmation box of a plan change: its title, button and what happens, one sentence each. */
+function planChangeConfirmation(preview: PlanChangePreview, catalog: BillingPlansResponse) {
+  const planName = (planId: BillingPlan) => catalog.plans.find((plan) => plan.id === planId)?.name ?? planId;
+  const targetPlan = catalog.plans.find((plan) => plan.id === preview.toPlan);
+  const targetPlanName = planName(preview.toPlan);
+  const currentPlanName = planName(preview.fromPlan);
+  const startDate = formatDate(preview.effectiveAt);
+  const monthlyPrice = targetPlan?.price
+    ? `${formatPrice(targetPlan.price[preview.currency], preview.currency)} a month${preview.currency === "INR" ? ` + ${catalog.gstPercent}% GST` : ""}`
+    : "the new price";
+  const cardCheck = "Razorpay takes a small charge to confirm your payment method and refunds it.";
+
+  if (preview.kind === "UPGRADE") {
+    const amountToday = formatMinor(preview.amountDue, preview.currency);
+    return {
+      title: `Upgrade to ${targetPlanName}?`,
+      confirmLabel: preview.amountDue > 0 ? `Pay ${amountToday}` : "Continue",
+      points: [
+        preview.amountDue > 0 ? `You pay ${amountToday} today, for the rest of this month.` : cardCheck,
+        `${targetPlanName} starts right away.`,
+        `From ${startDate} you pay ${monthlyPrice}. Your billing date stays the same.`,
+        `You can change plan again after ${startDate}.`,
+      ],
+    };
+  }
+  if (preview.kind === "KEEP") {
+    return {
+      title: `Keep ${targetPlanName}?`,
+      confirmLabel: "Continue",
+      points: [`${targetPlanName} continues after ${startDate} at ${monthlyPrice}.`, "The plan change you scheduled is cancelled.", cardCheck],
+    };
+  }
+  const overage = preview.overageOnNewPlan;
+  return {
+    title: `Downgrade to ${targetPlanName}?`,
+    confirmLabel: "Continue",
+    points: [
+      `You stay on ${currentPlanName} until ${startDate}. Nothing is refunded.`,
+      `From ${startDate} you pay ${monthlyPrice}.`,
+      ...(overage && overage.total > 0
+        ? [`Your usage is over ${targetPlanName}'s limits: about ${formatMinor(overage.total, preview.currency)} a month extra at today's usage.`]
+        : []),
+      cardCheck,
+    ],
+  };
+}
+
 /**
- * Settings → Billing: the plan, this month's usage against it, the plans in
- * rupees or dollars, and the usage bills. Owners and admins only.
+ * Settings → Billing: the plan, this month's usage against it, the plans, an
+ * upgrade or downgrade for the owner, and the usage bills. Owners and admins only.
  */
 export function BillingTab({ orgId }: { orgId: string }) {
   const { data: catalog } = useBillingPlans();
   const { data: summary, isLoading, isError } = useBillingUsage(orgId);
   const [chosen, setChosen] = useState<BillingCurrency | null>(null);
+  const { role } = useCurrentRole();
+  const planChange = usePlanChange(orgId);
+  // A workspace without a subscription: the plan its owner picked to subscribe to.
+  const workspaceSubscription = useSubscribeWorkspace(orgId);
+  const { data: entitlements } = useEntitlements(orgId);
+  const { data: freeMonthsOffer } = useOnboardingPlan();
+  const [planToSubscribe, setPlanToSubscribe] = useState<BillingPlan | null>(null);
+  const [isChoosingSeats, setIsChoosingSeats] = useState(false);
   // Usage is in the currency the workspace pays in; the switch is for comparing plans.
   const currency = summary?.subscription?.currency ?? "INR";
   const planCurrency = chosen ?? currency;
@@ -137,6 +211,50 @@ export function BillingTab({ orgId }: { orgId: string }) {
   const sub = summary.subscription;
   const plan = sub ? catalog?.plans.find((p) => p.id === sub.plan) ?? null : null;
   const estimate = summary.estimate;
+  const hasSubscriptionEnded = !!sub && ["CANCELLED", "COMPLETED", "EXPIRED"].includes(sub.status);
+  const isInFreeMonths = !hasSubscriptionEnded && !!sub?.trialEndsAt && new Date(sub.trialEndsAt).getTime() > Date.now();
+
+  const scheduledChange = summary.scheduledPlanChange;
+  const scheduledPlanName = catalog?.plans.find((p) => p.id === scheduledChange?.toPlan)?.name;
+  // Only the owner pays for the workspace; the server refuses everyone else and every case not listed here.
+  const isOwner = role === "OWNER";
+  const canChangePlan = isOwner && sub?.status === "ACTIVE" && !isInFreeMonths && scheduledChange?.kind !== "UPGRADE";
+  // The plans a change can go to: buyable, not the current one, not the one already waiting.
+  const currentPlanIndex = catalog?.plans.findIndex((p) => p.id === sub?.plan) ?? -1;
+  const changeablePlans =
+    canChangePlan && catalog
+      ? catalog.plans.filter((p) => p.id !== sub?.plan && p.id !== scheduledChange?.toPlan && (catalog.checkout[p.id] ?? []).includes(currency))
+      : [];
+  const isChangeInProgress = planChange.isProcessing || planChange.previewingPlan !== undefined;
+  // Rupees only for now: the switch appears once a plan can be bought in dollars.
+  const offersDollars = Object.values(catalog?.checkout ?? {}).some((currencies) => currencies?.includes("USD"));
+  const confirmation = planChange.preview && catalog ? planChangeConfirmation(planChange.preview, catalog) : null;
+  // A downgrade to a plan smaller than the team: the owner chooses who keeps a seat. Null: the team fits.
+  const seatsOnNewPlan = planChange.preview?.seatsOnNewPlan ?? null;
+  const teamSizeOnNewPlan = seatsOnNewPlan && seatsOnNewPlan.max !== null && seatsOnNewPlan.used > seatsOnNewPlan.max ? seatsOnNewPlan.max : null;
+
+  // A workspace made before the paywall, or whose subscription ended or stopped being paid, can subscribe here.
+  const hasPaymentFailed = sub?.status === "HALTED";
+  const canSubscribe = isOwner && (!sub || hasSubscriptionEnded || hasPaymentFailed);
+  // Free months from the Collabo team: they fix the plan, and the first charge waits until they end.
+  const freePlan = canSubscribe ? freeMonthsOffer?.freePlan ?? null : null;
+  const planToCheckOut = freePlan?.plan ?? planToSubscribe;
+  const planPicked = canSubscribe ? catalog?.plans.find((pricingPlan) => pricingPlan.id === planToCheckOut) ?? null : null;
+  const planPickedPrice = planPicked?.price
+    ? `${formatPrice(planPicked.price[planCurrency], planCurrency)} a month${planCurrency === "INR" ? ` + ${catalog?.gstPercent ?? 18}% GST` : ""}`
+    : "";
+  const firstChargeDate = freePlan ? formatDate(freePlan.firstChargeAt) : null;
+  const paymentTerms = firstChargeDate ? `Free until ${firstChargeDate}, then you pay ${planPickedPrice}.` : `You pay ${planPickedPrice}.`;
+  // A team larger than the picked plan: the owner chooses who keeps a seat before paying. Null: the team fits.
+  const seatsInUse = entitlements?.used.teamMembers ?? 0;
+  const teamSizeOnPlanPicked =
+    planPicked && planPicked.members.included !== null && seatsInUse > planPicked.members.included ? planPicked.members.included : null;
+
+  function handleSubscribe() {
+    if (!planPicked) return;
+    if (teamSizeOnPlanPicked !== null) setIsChoosingSeats(true);
+    else void workspaceSubscription.subscribe(planPicked.id, planCurrency);
+  }
 
   return (
     <div className="space-y-5">
@@ -148,7 +266,20 @@ export function BillingTab({ orgId }: { orgId: string }) {
               <p className="text-xs text-muted-foreground">
                 {SUBSCRIPTION_STATUS[sub.status]}
                 {sub.currentPeriodEnd && sub.status === "ACTIVE" ? ` · renews ${formatDate(sub.currentPeriodEnd)}` : ""}
+                {isInFreeMonths ? ` · free until ${formatDate(sub.trialEndsAt)}, then charged monthly` : ""}
               </p>
+              {scheduledChange && scheduledChange.kind !== "KEEP" && scheduledPlanName && (
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground">
+                  {scheduledChange.kind === "UPGRADE"
+                    ? `${scheduledPlanName} billing starts on ${formatDate(scheduledChange.effectiveAt)}.`
+                    : `Changes to ${scheduledPlanName} on ${formatDate(scheduledChange.effectiveAt)}.`}
+                  {scheduledChange.kind === "DOWNGRADE" && isOwner && (
+                    <Button variant="outline" size="sm" disabled={isChangeInProgress} onClick={() => planChange.requestChange(sub.plan)}>
+                      Keep {plan.name}
+                    </Button>
+                  )}
+                </p>
+              )}
             </div>
             {plan.price && (
               <p className="text-sm text-foreground">
@@ -160,6 +291,7 @@ export function BillingTab({ orgId }: { orgId: string }) {
         ) : (
           <p className="text-sm text-muted-foreground">
             This workspace isn't on a paid plan yet. This month's usage is below; nothing is charged for it.
+            {canSubscribe ? " Choose a plan below to subscribe." : ""}
           </p>
         )}
       </Card>
@@ -198,8 +330,48 @@ export function BillingTab({ orgId }: { orgId: string }) {
       </Card>
 
       {catalog && (
-        <Card title="Plans" help={PRICING_NOTE} action={<CurrencyToggle value={planCurrency} onChange={setChosen} />}>
-          <PlanCards catalog={catalog} currency={planCurrency} current={sub ? sub.plan : null} />
+        <Card title="Plans" help={PRICING_NOTE} action={offersDollars ? <CurrencyToggle value={planCurrency} onChange={setChosen} /> : undefined}>
+          <PlanCards
+            catalog={catalog}
+            currency={planCurrency}
+            current={sub ? sub.plan : null}
+            selected={canSubscribe ? planToCheckOut : undefined}
+            onSelect={canSubscribe && !freePlan && !workspaceSubscription.isProcessing ? setPlanToSubscribe : undefined}
+          />
+          {canSubscribe && (
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+              <p className="text-xs text-muted-foreground">
+                {freePlan && planPicked
+                  ? `${planPicked.name} is free for ${freePlan.freeMonths} ${freePlan.freeMonths === 1 ? "month" : "months"}. You set up your payment method through Razorpay now; the first charge, ${planPickedPrice}, is on ${firstChargeDate}.`
+                  : planPicked
+                    ? `${planPickedPrice}, paid through Razorpay. The plan starts once the payment is confirmed.`
+                    : "Choose a plan to subscribe."}
+              </p>
+              <Button disabled={!planPicked || workspaceSubscription.isProcessing} onClick={handleSubscribe}>
+                {workspaceSubscription.isProcessing ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                {planPicked ? (freePlan ? `Start ${planPicked.name} free` : `Subscribe to ${planPicked.name}`) : "Subscribe"}
+              </Button>
+            </div>
+          )}
+          {changeablePlans.length > 0 && (
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              {changeablePlans.map((targetPlan) => {
+                const isUpgrade = catalog.plans.indexOf(targetPlan) > currentPlanIndex;
+                const isBusy = planChange.isProcessing || planChange.previewingPlan === targetPlan.id;
+                return (
+                  <Button
+                    key={targetPlan.id}
+                    variant={isUpgrade ? "default" : "outline"}
+                    disabled={isChangeInProgress}
+                    onClick={() => planChange.requestChange(targetPlan.id)}
+                  >
+                    {isBusy ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                    {isUpgrade ? "Upgrade" : "Downgrade"} to {targetPlan.name}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
         </Card>
       )}
 
@@ -209,6 +381,45 @@ export function BillingTab({ orgId }: { orgId: string }) {
             {summary.bills.map((b) => <BillRow key={b.id} bill={b} />)}
           </ul>
         </Card>
+      )}
+
+      {confirmation && teamSizeOnNewPlan !== null && planChange.preview && (
+        <KeepSeatsDialog
+          orgId={orgId}
+          title={confirmation.title}
+          points={confirmation.points}
+          maxTeamMembers={teamSizeOnNewPlan}
+          startsWhen={`on ${formatDate(planChange.preview.effectiveAt)}`}
+          confirmLabel={confirmation.confirmLabel}
+          onConfirm={(keepMemberIds) => void planChange.confirmChange(keepMemberIds)}
+          onCancel={planChange.cancelChange}
+        />
+      )}
+      {isChoosingSeats && planPicked && teamSizeOnPlanPicked !== null && (
+        <KeepSeatsDialog
+          orgId={orgId}
+          title={`Subscribe to ${planPicked.name}?`}
+          points={[paymentTerms]}
+          maxTeamMembers={teamSizeOnPlanPicked}
+          startsWhen="when you subscribe"
+          confirmLabel="Continue to payment"
+          onConfirm={(keepMemberIds) => {
+            // Closed first: a dialog that is still open keeps the focus and makes the payment window unusable.
+            setIsChoosingSeats(false);
+            void workspaceSubscription.subscribe(planPicked.id, planCurrency, keepMemberIds);
+          }}
+          onCancel={() => setIsChoosingSeats(false)}
+        />
+      )}
+      {confirmation && teamSizeOnNewPlan === null && (
+        <ConfirmChangeDialog
+          open
+          title={confirmation.title}
+          points={confirmation.points}
+          confirmLabel={confirmation.confirmLabel}
+          onConfirm={() => void planChange.confirmChange()}
+          onCancel={planChange.cancelChange}
+        />
       )}
     </div>
   );

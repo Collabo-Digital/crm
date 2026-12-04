@@ -184,7 +184,7 @@ function BulkInvoiceResults({
       </div>
 
       <DialogFooter>
-        <Button variant="brand" size="sm" onClick={onClose}>
+        <Button allowWhenReadOnly variant="brand" size="sm" onClick={onClose}>
           Done
         </Button>
       </DialogFooter>

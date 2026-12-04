@@ -374,7 +374,7 @@ export function PackageSlipSheet({
               body="Nothing was printed. Try again — your slip settings are saved."
             >
               {onRetry && (
-                <Button variant="accent" size="sm" onClick={onRetry}>
+                <Button allowWhenReadOnly variant="accent" size="sm" onClick={onRetry}>
                   <RefreshCw className="size-3.5" />
                   Try again
                 </Button>

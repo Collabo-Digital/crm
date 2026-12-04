@@ -1,7 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleMutationError } from "~/lib/handle-mutation-error";
-import { adminService } from "~/services/admin.service";
+import { adminService, type AccessFreeMonths } from "~/services/admin.service";
+import type { AccessRequestStatus, EntitlementOverrides } from "~/types/api";
 import { useAuthStore } from "~/stores/auth.store";
 
 export const adminKeys = {
@@ -9,6 +10,7 @@ export const adminKeys = {
     users: (params: { page: number; limit?: number; search?: string }) =>
         [...adminKeys.all, "users", params] as const,
     user: (userId: string) => [...adminKeys.all, "user", userId] as const,
+    accessRequests: () => [...adminKeys.all, "access-requests"] as const,
 };
 
 /** Paginated + searchable list of every registered user. */
@@ -110,6 +112,79 @@ export function useUserModerationMutations(userId: string) {
                 invalidate();
             },
             onError: (error) => handleMutationError(error, "Failed to revoke sessions."),
+        }),
+    };
+}
+
+/** Cancel the subscription of one of the user's workspaces, then reload the user so the row updates. */
+export function useCancelSubscriptionMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (organizationId: string) => adminService.cancelSubscription(organizationId),
+        onSuccess: () => toast.success("Subscription cancelled."),
+        onError: (error) => handleMutationError(error, "The subscription could not be cancelled."),
+        // Reload after a refusal too: the row may be out of date, e.g. the subscription was already cancelled elsewhere.
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}
+
+/** Move the subscribe-by date of one of the user's workspaces, or clear it, then reload the user so the row updates. */
+export function useSetSubscribeByMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ organizationId, subscribeBy }: { organizationId: string; subscribeBy: string | null }) =>
+            adminService.setSubscribeBy(organizationId, subscribeBy),
+        onSuccess: ({ subscribeBy }) =>
+            toast.success(subscribeBy ? "Subscribe-by date saved." : "This workspace has no deadline now."),
+        onError: (error) => handleMutationError(error, "The date could not be saved."),
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}
+
+/** Save, or clear, one workspace's exceptions to its plan, then reload the user so the row updates. */
+export function useSetEntitlementOverridesMutation(userId: string) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ organizationId, overrides }: { organizationId: string; overrides: EntitlementOverrides | null }) =>
+            adminService.setEntitlementOverrides(organizationId, overrides),
+        onSuccess: (_result, { overrides }) => toast.success(overrides ? "Plan exceptions saved." : "Plan exceptions cleared."),
+        onError: (error) => handleMutationError(error, "The plan exceptions could not be saved."),
+        onSettled: () => queryClient.invalidateQueries({ queryKey: adminKeys.user(userId) }),
+    });
+}
+
+/** The waitlist, one status tab at a time. */
+export function useAdminAccessRequests(params: { page: number; limit?: number; search?: string; status: AccessRequestStatus }) {
+    return useQuery({
+        queryKey: [...adminKeys.accessRequests(), params],
+        queryFn: () => adminService.listAccessRequests(params),
+        placeholderData: keepPreviousData,
+    });
+}
+
+/** Approve, reject and resend on the waitlist; each reloads the list. */
+export function useAccessRequestActions() {
+    const queryClient = useQueryClient();
+    const reloadList = () => queryClient.invalidateQueries({ queryKey: adminKeys.accessRequests() });
+    return {
+        approve: useMutation({
+            mutationFn: ({ requestId, freeMonths }: { requestId: string; freeMonths: AccessFreeMonths | null }) =>
+                adminService.approveAccessRequest(requestId, freeMonths),
+            onSuccess: () => toast.success("Approved. The sign-up link is on its way."),
+            onError: (error) => handleMutationError(error, "The request could not be approved."),
+            onSettled: reloadList,
+        }),
+        reject: useMutation({
+            mutationFn: (requestId: string) => adminService.rejectAccessRequest(requestId),
+            onSuccess: () => toast.success("Request rejected."),
+            onError: (error) => handleMutationError(error, "The request could not be rejected."),
+            onSettled: reloadList,
+        }),
+        resend: useMutation({
+            mutationFn: (requestId: string) => adminService.resendAccessLink(requestId),
+            onSuccess: () => toast.success("A new sign-up link is on its way."),
+            onError: (error) => handleMutationError(error, "The link could not be sent."),
+            onSettled: reloadList,
         }),
     };
 }

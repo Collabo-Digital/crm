@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { BillingPlan, ChannelPlatform, ChannelStatus, UserRole } from '@prisma/client';
+import { BillingPlan, ChannelPlatform, ChannelStatus, PlanChangeStatus, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { BillingCurrency, periodOf, periodRange, pricingPlan, Usage, usageCharges } from './pricing';
 
 /** Team members on the bill: people who work in Collabo. Viewers, vendors and influencers are free. */
-const BILLED_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT];
+export const BILLED_ROLES: UserRole[] = [UserRole.OWNER, UserRole.ADMIN, UserRole.MANAGER, UserRole.AGENT];
 
 @Injectable()
 export class UsageService {
@@ -47,6 +47,7 @@ export class UsageService {
                 externalSubscriptionId: true,
                 subscriptionStatus: true,
                 currentPeriodEnd: true,
+                trialEndsAt: true,
             },
         });
         const period = periodOf(new Date());
@@ -59,6 +60,10 @@ export class UsageService {
             take: 12,
             select: { id: true, period: true, status: true, currency: true, usage: true, lines: true, subtotal: true, tax: true, total: true, paymentUrl: true, note: true, updatedAt: true },
         });
+        const scheduledPlanChange = await this.prisma.planChange.findFirst({
+            where: { organizationId, status: PlanChangeStatus.SCHEDULED },
+            select: { kind: true, toPlan: true, effectiveAt: true },
+        });
         return {
             period,
             usage,
@@ -68,6 +73,8 @@ export class UsageService {
                     status: org.subscriptionStatus,
                     currency,
                     currentPeriodEnd: org.currentPeriodEnd,
+                    // Free months: nothing is charged before this date.
+                    trialEndsAt: org.trialEndsAt,
                 }
                 : null,
             // What this month would add on the current plan. None without a
@@ -76,6 +83,8 @@ export class UsageService {
                 ? usageCharges(pricingPlan(org.billingPlan), currency, usage)
                 : null,
             bills,
+            // "Changes to Basic on 17 Dec"; null when no upgrade or downgrade is waiting.
+            scheduledPlanChange,
         };
     }
 }

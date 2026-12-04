@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import { guardedRequest } from '../automation/engine/http-request';
+import { ApiKeyGuard } from './api-key.guard';
 import { ApiKeysService } from './api-keys.service';
 import { PublicApiController } from './public-api.controller';
 import { WebhooksService, webhookSignature } from './webhooks.service';
@@ -160,5 +161,33 @@ describe('webhook subscriptions through the public API', () => {
     it('still lists every webhook of the organization in Settings', async () => {
         const { webhooks } = build();
         expect((await webhooks.list('org_1')).map((w) => w.id)).toEqual(['by_key_a', 'by_key_b', 'from_settings']);
+    });
+});
+
+describe('API keys in a read-only workspace', () => {
+    function apiKeyGuardFor(isWorkspaceReadOnly: boolean) {
+        const apiKeys = { authenticate: jest.fn(async () => ({ keyId: 'k1', organizationId: 'org_1', scopes: ['contacts:write'] })) };
+        const reflector = { get: jest.fn(() => undefined) };
+        const entitlements = { isReadOnly: jest.fn(async () => isWorkspaceReadOnly) };
+        return { guard: new ApiKeyGuard(apiKeys as any, reflector as any, entitlements as any), entitlements };
+    }
+    const requestContextFor = (method: string) =>
+        ({
+            switchToHttp: () => ({ getRequest: () => ({ method, headers: { authorization: 'Bearer ck_live_test' } }) }),
+            getHandler: () => undefined,
+        }) as any;
+
+    it('refuses a change with the read-only message', async () => {
+        await expect(apiKeyGuardFor(true).guard.canActivate(requestContextFor('POST'))).rejects.toThrow('Workspace is read-only:');
+    });
+
+    it('still lets the key read, without looking the workspace up', async () => {
+        const { guard, entitlements } = apiKeyGuardFor(true);
+        await expect(guard.canActivate(requestContextFor('GET'))).resolves.toBe(true);
+        expect(entitlements.isReadOnly).not.toHaveBeenCalled();
+    });
+
+    it('lets a paid workspace’s key make changes', async () => {
+        await expect(apiKeyGuardFor(false).guard.canActivate(requestContextFor('POST'))).resolves.toBe(true);
     });
 });

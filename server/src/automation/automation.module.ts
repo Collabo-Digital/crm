@@ -4,6 +4,7 @@ import { AutomationController } from './automation.controller';
 import { AutomationService } from './automation.service';
 import { ChannelModule } from '../channel/channel.module';
 import { MessagingModule } from '../messaging/messaging.module';
+import { BillingModule } from '../billing/billing.module';
 import { CampaignsModule } from '../campaigns/campaigns.module';
 import { InstagramMediaService } from './platforms/instagram/instagram-media.service';
 import { META_INBOUND_QUEUE } from './platforms/meta/meta-inbound.queue';
@@ -35,7 +36,7 @@ import { ManagedAutomationsService } from './pack/managed-automations.service';
 
 @Module({
   imports: [
-    ChannelModule, MessagingModule, CampaignsModule, InboxModule, CommerceModule, PaymentsModule, GrowthModule, AdsModule, DeveloperModule, ReviewsModule, GoogleModule,
+    ChannelModule, MessagingModule, BillingModule, CampaignsModule, InboxModule, CommerceModule, PaymentsModule, GrowthModule, AdsModule, DeveloperModule, ReviewsModule, GoogleModule,
     BullModule.registerQueue({ name: META_INBOUND_QUEUE }),
     BullModule.registerQueue({ name: AUTOMATION_QUEUE }),
   ],

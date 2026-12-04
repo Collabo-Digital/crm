@@ -4,9 +4,12 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { NoOrgRequired } from '../auth/decorators/no-org-required.decorator';
 import { AllowImpersonated, SuperAdmin } from '../auth/decorators/super-admin.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { AccessRequestsService } from '../auth/access-requests.service';
 import { AuthService } from '../auth/auth.service';
+import { ApproveAccessRequestDto } from '../auth/dto/access-request.dto';
 import { AdminService } from './admin.service';
 import { ImpersonateDto } from './dto/impersonate.dto';
+import { QueryAccessRequestsDto } from './dto/query-access-requests.dto';
 import { QueryUsersDto } from './dto/query-users.dto';
 
 /**
@@ -28,6 +31,7 @@ export class AdminController {
     constructor(
         private readonly admin: AdminService,
         private readonly auth: AuthService,
+        private readonly accessRequests: AccessRequestsService,
     ) { }
 
     @Get('users')
@@ -93,5 +97,31 @@ export class AdminController {
     @Post('users/:userId/force-logout')
     forceLogout(@Param('userId') userId: string) {
         return this.admin.forceLogout(userId);
+    }
+
+    // ─── Waitlist ───
+
+    @Get('access-requests')
+    listAccessRequests(@Query() query: QueryAccessRequestsDto) {
+        return this.accessRequests.list(query);
+    }
+
+    @Post('access-requests/:requestId/approve')
+    approveAccessRequest(
+        @Param('requestId') requestId: string,
+        @CurrentUser() user: JwtPayload,
+        @Body() dto: ApproveAccessRequestDto,
+    ) {
+        return this.accessRequests.approve(requestId, user.sub, dto);
+    }
+
+    @Post('access-requests/:requestId/reject')
+    rejectAccessRequest(@Param('requestId') requestId: string, @CurrentUser() user: JwtPayload) {
+        return this.accessRequests.reject(requestId, user.sub);
+    }
+
+    @Post('access-requests/:requestId/resend')
+    resendAccessLink(@Param('requestId') requestId: string) {
+        return this.accessRequests.resendLink(requestId);
     }
 }

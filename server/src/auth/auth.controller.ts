@@ -1,6 +1,8 @@
 import { Controller, Post, Get, Body, Param, Req, Headers } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 
+import { AccessRequestsService } from './access-requests.service';
 import { AuthService } from './auth.service';
 import { Public } from './decorators/public.decorator';
 import { NoOrgRequired } from './decorators/no-org-required.decorator';
@@ -17,11 +19,41 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AcceptInviteDto } from './dto/accept-invite.dto';
+import { ActivateAccountDto, RequestAccessDto } from './dto/access-request.dto';
 
 @Controller('auth')
 @NoOrgRequired()
 export class AuthController {
-  constructor(private readonly authService: AuthService) { }
+  constructor(
+    private readonly authService: AuthService,
+    private readonly accessRequests: AccessRequestsService,
+  ) { }
+
+  /** Whether sign-up is open, read by the sign-up page. */
+  @Public()
+  @Get('config')
+  config() {
+    return { accessRequired: this.accessRequests.isAccessRequired() };
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('access-request')
+  requestAccess(@Body() dto: RequestAccessDto) {
+    return this.accessRequests.request(dto);
+  }
+
+  @Public()
+  @Get('activate/:token')
+  getActivation(@Param('token') token: string) {
+    return this.accessRequests.getActivation(token);
+  }
+
+  @Public()
+  @Post('activate')
+  activate(@Body() dto: ActivateAccountDto) {
+    return this.accessRequests.activate(dto);
+  }
 
   @Public()
   @Post('signup')

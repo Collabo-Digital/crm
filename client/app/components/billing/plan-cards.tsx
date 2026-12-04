@@ -1,8 +1,9 @@
 import { Check, Mail, Sparkles } from "lucide-react";
 
 import { cn, formatCurrency } from "~/lib/utils";
-import type { BillingCurrency, BillingPlan, BillingPlansResponse, Money, PricingPlan } from "~/types/api";
+import type { BillingCurrency, BillingPlan, BillingPlansResponse, Money, PlanFeature, PricingPlan } from "~/types/api";
 import { platformOffered } from "~/lib/channel-providers";
+import { PLAN_FEATURE_NAME } from "~/lib/plan-features";
 
 /** Rupees as read in India (₹1,00,000), dollars as in the US ($59, not US$59). */
 const LOCALE: Record<BillingCurrency, string> = { INR: "en-IN", USD: "en-US" };
@@ -25,22 +26,39 @@ export function formatCount(n: number, currency: BillingCurrency): string {
 }
 
 export const PRICING_NOTE =
-  "Every plan has every feature. A conversation is 24 hours of WhatsApp messages with one customer, starting with the first message either way. Usage over your plan is billed after each month ends. WhatsApp's own message charges are paid to Meta directly, at Meta's rates.";
+  "A conversation is 24 hours of WhatsApp messages with one customer, starting with the first message either way. Usage over your plan is billed after each month ends. WhatsApp's own message charges are paid to Meta directly, at Meta's rates.";
 
 export function planFeatures(plan: PricingPlan, currency: BillingCurrency): string[] {
   const n = (v: number) => formatCount(v, currency);
   const fee = (m: Money) => formatPrice(m[currency], currency);
   const { conversations, members, callingMinutes } = plan;
+  // An older server sends no features or limits: show the plan as it was.
+  const hasWhatsappCalling = plan.features?.whatsappCalling !== false;
+  const maxActiveAutomations = plan.limits?.activeAutomations;
+  // Calling is shown through its minutes line.
+  const includedFeatures = (Object.keys(PLAN_FEATURE_NAME) as PlanFeature[]).filter(
+    (feature) => feature !== "whatsappCalling" && plan.features?.[feature] === true,
+  );
   return [
     conversations.included === null || !conversations.fee
       ? "No conversation fee"
       : `${n(conversations.included)} conversations a month, then ${fee(conversations.fee)} each`,
-    members.included === null || !members.fee
+    members.included === null
       ? "Unlimited team members"
-      : `${n(members.included)} team members, then ${fee(members.fee)} a month each`,
-    callingMinutes.fee && callingMinutes.included !== null
-      ? `${n(callingMinutes.included)} WhatsApp calling minutes, then ${fee(callingMinutes.fee)} a minute`
-      : `${n(callingMinutes.included ?? 0)}+ WhatsApp calling minutes`,
+      : members.fee
+        ? `${n(members.included)} team members, then ${fee(members.fee)} a month each`
+        : `Up to ${n(members.included)} team members`,
+    ...(maxActiveAutomations === undefined
+      ? []
+      : [maxActiveAutomations === null ? "Unlimited automations" : `${n(maxActiveAutomations)} active automations`]),
+    ...includedFeatures.map((feature) => PLAN_FEATURE_NAME[feature]),
+    ...(hasWhatsappCalling
+      ? [
+          callingMinutes.fee && callingMinutes.included !== null
+            ? `${n(callingMinutes.included)} WhatsApp calling minutes, then ${fee(callingMinutes.fee)} a minute`
+            : `${n(callingMinutes.included ?? 0)}+ WhatsApp calling minutes`,
+        ]
+      : []),
     ...(platformOffered("INSTAGRAM") ? [plan.instagram ? `Instagram: ${fee(plan.instagram)} a month per account` : "Instagram included"] : []),
     ...(platformOffered("FACEBOOK") ? ["Messenger included"] : []),
   ];

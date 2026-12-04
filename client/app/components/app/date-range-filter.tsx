@@ -197,7 +197,7 @@ export function DateRangeFilter<T extends string>({
                 <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
                   Cancel
                 </Button>
-                <Button size="sm" variant="brand" disabled={!draft?.from} onClick={apply}>
+                <Button allowWhenReadOnly size="sm" variant="brand" disabled={!draft?.from} onClick={apply}>
                   Apply
                 </Button>
               </div>

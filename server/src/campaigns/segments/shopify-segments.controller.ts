@@ -3,6 +3,7 @@ import { IsString, MaxLength } from 'class-validator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator';
 import { RequireSection } from '../../auth/decorators/require-section.decorator';
+import { RequireFeature } from '../../billing/require-feature.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { CAMPAIGN_EDITORS, CAMPAIGN_READERS } from '../campaign-roles';
@@ -14,6 +15,7 @@ class LinkShopifySegmentDto {
 
 /** Segments → Shopify segments: customer segments from the Shopify admin, as audiences. */
 @Controller('campaigns/shopify-segments')
+@RequireFeature('segments')
 @RequireSection('campaigns')
 export class ShopifySegmentsController {
     constructor(private readonly segments: ShopifySegmentsService) { }

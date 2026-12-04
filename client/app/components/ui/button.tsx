@@ -3,8 +3,12 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
 import { cn } from "~/lib/utils"
+import { useIsWorkspaceReadOnly } from "~/lib/workspace-read-only"
 
 const PRIMARY = "bg-brand text-brand-foreground shadow-sm hover:bg-brand-hover"
+
+/** Variants that save, create, send or delete: greyed out while the workspace is read-only. */
+const VARIANTS_GREYED_WHEN_READ_ONLY = new Set(["default", "brand", "accent", "destructive"])
 
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -58,12 +62,19 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  allowWhenReadOnly = false,
+  disabled,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    /** A lime or red button that only reads (download, filter, close): it stays usable in a read-only workspace. */
+    allowWhenReadOnly?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
+  // A link styled as a button only navigates, so it is never greyed out.
+  const isBlockedByReadOnly =
+    useIsWorkspaceReadOnly() && !asChild && !allowWhenReadOnly && VARIANTS_GREYED_WHEN_READ_ONLY.has(variant ?? "default")
 
   return (
     <Comp
@@ -71,6 +82,7 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
+      disabled={disabled || isBlockedByReadOnly}
       {...props}
     />
   )

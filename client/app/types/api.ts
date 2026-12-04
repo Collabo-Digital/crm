@@ -71,6 +71,8 @@ export type SubscriptionStatus =
 /** Response from GET /billing/config — used to initialize Razorpay Checkout.js. */
 export interface BillingConfigResponse {
   razorpayKeyId: string | null;
+  /** The paywall is on: the wizard starts at the Plan step. */
+  required: boolean;
 }
 
 /** Payload for POST /billing/onboarding-checkout. */
@@ -103,6 +105,18 @@ export interface PricingPlan {
   callingMinutes: PlanAllowance;
   /** Each connected Instagram account, a month. Null: included. */
   instagram: Money | null;
+  /** What the plan includes, and its limits (null: unlimited). Optional: an older server does not send them. */
+  features?: Partial<Record<PlanFeature, boolean>>;
+  limits?: { teamMembers: number | null; activeAutomations: number | null };
+}
+
+/** A part of the product some plans do not include. The keys are the server's FEATURES. */
+export type PlanFeature = "broadcasts" | "segments" | "whatsappCalling" | "whatsappGroups";
+
+/** One workspace's exceptions to its plan. A missing key follows the plan; a null limit is unlimited. */
+export interface EntitlementOverrides {
+  features?: Partial<Record<PlanFeature, boolean>>;
+  limits?: { teamMembers?: number | null; activeAutomations?: number | null };
 }
 
 /** Response from GET /billing/plans. */
@@ -167,10 +181,57 @@ export interface BillingUsageSummary {
     status: SubscriptionStatus;
     currency: BillingCurrency;
     currentPeriodEnd: string | null;
+    /** Free months: the date of the first charge; null without them. */
+    trialEndsAt: string | null;
   } | null;
   /** What this month would add on the plan, in the subscription's currency; null without a usage-priced subscription. */
   estimate: UsageCharges | null;
   bills: UsageBill[];
+  /** An upgrade or downgrade that starts at the next renewal; null when none is waiting. */
+  scheduledPlanChange: ScheduledPlanChange | null;
+}
+
+/** Response from GET /billing/entitlements: what the workspace's plan allows, and how much is used. A null limit is unlimited. */
+export interface Entitlements {
+  plan: BillingPlan;
+  features: Partial<Record<PlanFeature, boolean>>;
+  limits: { teamMembers: number | null; activeAutomations: number | null };
+  used: { teamMembers: number; activeAutomations: number };
+  /** No plan pays for the workspace (subscription ended or failed, or its subscribe-by date passed): it can be read, not changed, until its owner subscribes. */
+  isReadOnly: boolean;
+  /** A workspace that has never subscribed must choose a plan by this date. Null: no deadline, or subscribed. */
+  subscribeBy: string | null;
+}
+
+/** KEEP: stay on the current plan after a downgrade was scheduled. */
+export type PlanChangeKind = "UPGRADE" | "DOWNGRADE" | "KEEP";
+
+export interface ScheduledPlanChange {
+  kind: PlanChangeKind;
+  toPlan: BillingPlan;
+  /** The renewal date the new plan starts on. */
+  effectiveAt: string;
+}
+
+/** Response from GET /billing/plan-change/preview: what a change costs and when it starts. */
+export interface PlanChangePreview {
+  kind: PlanChangeKind;
+  fromPlan: BillingPlan;
+  toPlan: BillingPlan;
+  currency: BillingCurrency;
+  /** Charged today, in the smallest unit: the upgrade difference for the days left. */
+  amountDue: number;
+  effectiveAt: string;
+  /** Downgrades only: what this month's usage would cost over the smaller plan. */
+  overageOnNewPlan: UsageCharges | null;
+  /** Downgrades only: the smaller plan's team size (null: unlimited) and the seats in use, counting open invitations. */
+  seatsOnNewPlan: { max: number | null; used: number } | null;
+}
+
+/** Response from POST /billing/plan-change: what the client needs to open Razorpay Checkout. */
+export interface StartPlanChangeResponse {
+  subscriptionId: string;
+  razorpayKeyId: string;
 }
 
 /** Response from POST /billing/onboarding-checkout. */
@@ -178,6 +239,16 @@ export interface StartOnboardingCheckoutResponse {
   subscriptionId: string;
   razorpayKeyId: string;
   currency: "INR" | "USD";
+}
+
+/** Response from GET /billing/onboarding-plan: the free months the Collabo team gave this user, if any. */
+export interface OnboardingPlanResponse {
+  freePlan: {
+    plan: BillingPlan;
+    freeMonths: number;
+    /** When the first payment is taken. */
+    firstChargeAt: string;
+  } | null;
 }
 
 /** Response from GET /billing/pending-status — polled while waiting for the webhook. */
@@ -331,6 +402,30 @@ export interface LoginRequest {
 export interface VerifyEmailRequest {
   userId: string;
   code: string;
+}
+
+/** The waitlist: sign-up is closed and new customers request access. */
+export type AccessRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "ACTIVATED";
+
+export interface RequestAccessRequest {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  companyName: string;
+  website?: string;
+}
+
+/** Who an approved access link is for, shown on the set-password page. */
+export interface ActivationDetails {
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export interface ActivateAccountRequest {
+  token: string;
+  password: string;
 }
 
 /** Payload for re-sending the email verification code. */

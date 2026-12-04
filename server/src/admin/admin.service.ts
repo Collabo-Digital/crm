@@ -1,8 +1,16 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, SubscriptionStatus } from '@prisma/client';
+import { cleanOverrides } from '../billing/entitlements';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { QueryUsersDto } from './dto/query-users.dto';
+
+/** Subscriptions Razorpay will not charge again. */
+const ENDED_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
+    SubscriptionStatus.CANCELLED,
+    SubscriptionStatus.COMPLETED,
+    SubscriptionStatus.EXPIRED,
+];
 
 /**
  * Super-admin operations. Every method assumes the caller has already passed
@@ -91,14 +99,30 @@ export class AdminService {
             updatedAt: user.updatedAt,
             deletedAt: user.deletedAt,
             isSuperAdmin: user.isSuperAdmin,
-            memberships: user.memberships.map((m) => ({
-                organizationId: m.organizationId,
-                orgName: m.organization.name,
-                orgSlug: m.organization.slug,
-                orgType: m.organization.type,
-                role: m.role,
-                isActive: m.isActive,
-            })),
+            memberships: user.memberships.map((membership) => {
+                const { organization } = membership;
+                return {
+                    organizationId: membership.organizationId,
+                    orgName: organization.name,
+                    orgSlug: organization.slug,
+                    orgType: organization.type,
+                    role: membership.role,
+                    isActive: membership.isActive,
+                    // For the billing line and the Cancel subscription button on the admin page.
+                    billingPlan: organization.billingPlan,
+                    subscriptionStatus: organization.subscriptionStatus,
+                    currentPeriodEnd: organization.currentPeriodEnd,
+                    trialEndsAt: organization.trialEndsAt,
+                    // A workspace that never subscribed must choose a plan by this date; null: no deadline.
+                    subscribeBy: organization.externalSubscriptionId ? null : organization.subscribeBy,
+                    // The Collabo team's exceptions to the plan; null: none.
+                    entitlementOverrides: cleanOverrides(organization.entitlementOverrides),
+                    hasLiveSubscription:
+                        !!organization.externalSubscriptionId &&
+                        !!organization.subscriptionStatus &&
+                        !ENDED_SUBSCRIPTION_STATUSES.includes(organization.subscriptionStatus),
+                };
+            }),
         };
     }
 

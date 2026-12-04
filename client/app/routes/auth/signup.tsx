@@ -7,7 +7,8 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { signupSchema } from "~/lib/schemas/auth.schemas";
 import type { SignupFormValues } from "~/lib/schemas/auth.schemas";
-import { useSignupMutation } from "~/hooks/use-auth-mutations";
+import { useAuthConfig, useSignupMutation } from "~/hooks/use-auth-mutations";
+import { RequestAccessForm } from "~/components/app/auth/request-access-form";
 import { withNext } from "~/lib/return-path";
 import { AUTH_INPUT } from "~/lib/auth-ui";
 import { PRIVACY_URL, TERMS_URL } from "~/lib/support";
@@ -32,6 +33,7 @@ export default function SignupPage() {
   const [searchParams] = useSearchParams();
   const next = searchParams.get("next");
   const signup = useSignupMutation(next);
+  const { data: authConfig, isLoading: isConfigLoading } = useAuthConfig();
 
   const {
     register,
@@ -50,6 +52,10 @@ export default function SignupPage() {
   function onSubmit(data: SignupFormValues) {
     signup.mutate(data);
   }
+
+  // Waitlist on: new customers request access instead of signing up.
+  if (isConfigLoading) return null;
+  if (authConfig?.accessRequired) return <RequestAccessForm />;
 
   return (
     <div>

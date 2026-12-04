@@ -328,6 +328,14 @@ model Organization {
   billingProvider        BillingProvider?    @map("billing_provider")
   subscriptionStatus     SubscriptionStatus? @map("subscription_status")
   currentPeriodEnd       DateTime?           @map("current_period_end")
+  /// Free months: Razorpay's first charge is on this date, and no usage is billed before it.
+  trialEndsAt            DateTime?           @map("trial_ends_at")
+  /// This workspace's exceptions to what its plan allows (billing/entitlements.ts). Null: none.
+  entitlementOverrides   Json?               @map("entitlement_overrides") @db.JsonB
+  /// A workspace that has never subscribed must choose a plan by this date, or it becomes read-only. Null: no deadline.
+  subscribeBy            DateTime?           @map("subscribe_by")
+  /// The last subscribe-by reminder emailed to the owner, in days before the date (14, 3 or 1). Null: none yet for this date.
+  subscribeByReminderDays Int?               @map("subscribe_by_reminder_days")
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
   lowStockThreshold      Int                 @default(10) @map("low_stock_threshold")
@@ -395,6 +403,7 @@ model Organization {
   googleSheets           GoogleSheet[]
   usageMonths            UsageMonth[]
   usageBills             UsageBill[]
+  planChanges            PlanChange[]
   channelMedia           ChannelMedia[]
   conversations          Conversation[]
   contactDailyStats      ContactDailyStat[]
@@ -4070,6 +4079,110 @@ model UsageMonth {
 
   @@id([organizationId, period])
   @@map("usage_months")
+}
+
+enum PlanChangeKind {
+  UPGRADE
+  DOWNGRADE
+  /// Stay on the current plan after a downgrade was scheduled.
+  KEEP
+}
+
+enum PlanChangeStatus {
+  /// Checkout created, not yet authorised.
+  PENDING
+  /// Authorised: the replacement subscription takes over at effectiveAt.
+  SCHEDULED
+  APPLIED
+  CANCELLED
+}
+
+/// One upgrade or downgrade, from its checkout to the day it takes over. The
+/// database allows one PENDING and one SCHEDULED row per workspace (partial
+/// unique indexes in the migration).
+model PlanChange {
+  id                     String           @id @default(cuid())
+  organizationId         String           @map("organization_id")
+  userId                 String           @map("user_id")
+  kind                   PlanChangeKind
+  status                 PlanChangeStatus @default(PENDING)
+  fromPlan               BillingPlan      @map("from_plan")
+  toPlan                 BillingPlan      @map("to_plan")
+  /// The replacement subscription, which starts at effectiveAt.
+  subscriptionId         String           @unique @map("subscription_id")
+  /// The subscription it replaces, set to end at effectiveAt.
+  previousSubscriptionId String           @map("previous_subscription_id")
+  effectiveAt            DateTime         @map("effective_at")
+  /// The upgrade difference taken at checkout, in paise.
+  amountCharged          Int              @default(0) @map("amount_charged")
+  /// A downgrade over the new plan's team size: the members the owner chose to keep a seat.
+  keepMemberIds          String[]         @default([]) @map("keep_member_ids")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@map("plan_changes")
+}
+
+enum FreePlanGrantStatus {
+  PENDING
+  USED
+  REVOKED
+}
+
+/// Free months given to one customer, matched to their sign-up by email. Only
+/// one PENDING grant per email (a partial unique index in the migration).
+model FreePlanGrant {
+  id          String              @id @default(cuid())
+  /// Lower-cased, as users.email is.
+  email       String
+  plan        BillingPlan
+  freeMonths  Int                 @map("free_months")
+  note        String?
+  status      FreePlanGrantStatus @default(PENDING)
+  /// Set when checkout starts: the start date given to the Razorpay subscription.
+  trialEndsAt DateTime?           @map("trial_ends_at")
+  createdById String              @map("created_by_id")
+  usedByOrgId String?             @map("used_by_org_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  @@map("free_plan_grants")
+}
+
+enum AccessRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ACTIVATED
+}
+
+/// Someone asking for an account while sign-up is closed (ACCESS_REQUIRED).
+/// Approving emails a one-time link; free months, when given, are a FreePlanGrant.
+model AccessRequest {
+  id                  String              @id @default(cuid())
+  /// Lower-cased, as users.email is.
+  email               String              @unique
+  firstName           String              @map("first_name")
+  lastName            String              @map("last_name")
+  phone               String
+  companyName         String              @map("company_name")
+  website             String?
+  status              AccessRequestStatus @default(PENDING)
+  /// sha256 of the emailed link's token. The raw token is never stored.
+  activationTokenHash String?             @unique @map("activation_token_hash")
+  activationExpiresAt DateTime?           @map("activation_expires_at")
+  reviewedById        String?             @map("reviewed_by_id")
+  reviewedAt          DateTime?           @map("reviewed_at")
+  /// The account made from this request.
+  userId              String?             @map("user_id")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("access_requests")
 }
 
 enum UsageBillStatus {

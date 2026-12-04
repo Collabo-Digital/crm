@@ -18,6 +18,7 @@ import { UpdateAutomationDto } from './dto/update-automation.dto';
 import { SaveDefinitionDto } from './dto/save-definition.dto';
 import { DuplicateAutomationDto } from './dto/duplicate-automation.dto';
 import { WhatsAppPayService } from '../payments/whatsapp-pay.service';
+import { EntitlementsService } from '../billing/entitlements.service';
 
 
 /** Who is asking. Same shape ChannelService uses for its visibility scope. */
@@ -81,6 +82,7 @@ export class AutomationService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly whatsAppPay: WhatsAppPayService,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     // ─── Scoping ────────────────────────────────────────────────────────────
@@ -364,6 +366,10 @@ export class AutomationService {
      */
     async publish(id: string, orgId: string, viewer: AutomationViewer) {
         const row = await this.getVisible(id, orgId, viewer);
+        // Publishing a live automation again takes no new place on the plan, and a built-in one never does.
+        if (row.status !== AutomationStatus.ACTIVE && !row.packKey) {
+            await this.entitlements.assertCanActivateAutomation(orgId);
+        }
         const issues = await this.publishRow(row, viewer.userId);
         if (issues.length > 0) {
             throw new UnprocessableEntityException({
@@ -482,6 +488,7 @@ export class AutomationService {
         if (row.status !== AutomationStatus.PAUSED || !row.publishedVersionId) {
             throw new ConflictException('Only a paused, published automation can be resumed');
         }
+        if (!row.packKey) await this.entitlements.assertCanActivateAutomation(orgId);
         const sheetId = row.triggers.find((t) => t.triggerType === 'crm.sheet.row')?.subjectId;
         if (sheetId) await this.watchSheetFromNow(this.prisma, orgId, sheetId);
         await this.setActive(row.id, true, AutomationStatus.ACTIVE);

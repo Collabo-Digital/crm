@@ -1,3 +1,6 @@
+/** Razorpay Checkout.js, which opens the payment window. */
+export const RAZORPAY_CHECKOUT_SCRIPT_URL = "https://checkout.razorpay.com/v1/checkout.js";
+
 const loadedScripts = new Set<string>();
 
 /**

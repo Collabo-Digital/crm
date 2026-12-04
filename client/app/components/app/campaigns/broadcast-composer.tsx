@@ -507,7 +507,7 @@ export function BroadcastComposer({ broadcast }: { broadcast: BroadcastDetail })
               {timing === "now" ? `Send to ${r?.audience.sending.toLocaleString("en-IN") ?? "…"}` : "Schedule"}
             </Button>
           ) : (
-            <Button variant="accent" size="sm" disabled={!canAdvance || update.isPending} onClick={() => go(step + 1)}>
+            <Button allowWhenReadOnly variant="accent" size="sm" disabled={!canAdvance || update.isPending} onClick={() => go(step + 1)}>
               Next
               <ChevronRight />
             </Button>

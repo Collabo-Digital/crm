@@ -142,6 +142,9 @@ function AdminUsersList() {
                 {data && (
                     <span className="text-sm text-gray-500">({data.meta.total} total)</span>
                 )}
+                <Button variant="outline" size="sm" className="ml-auto" onClick={() => navigate("/admin/access-requests")}>
+                    Access requests
+                </Button>
             </header>
 
             <DataTable

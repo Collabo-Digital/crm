@@ -642,7 +642,7 @@ function InvoicesView() {
                   )}
                 </span>
               </p>
-              <Button
+              <Button allowWhenReadOnly
                 variant="brand"
                 size="sm"
                 onClick={() => patchParams({ tab: "filing", return: "GSTR1" })}

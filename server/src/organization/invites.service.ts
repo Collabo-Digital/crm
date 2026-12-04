@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { OrganizationType, InviteStatus, UserRole, Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
+import { EntitlementsService } from '../billing/entitlements.service';
+import { BILLED_ROLES } from '../billing/usage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SendInviteDto } from './dto/send-invite.dto';
@@ -53,6 +55,7 @@ export class InvitesService {
         private readonly emailService: EmailService,
         private readonly users: UserService,
         private readonly redis: RedisService,
+        private readonly entitlements: EntitlementsService,
     ) { }
 
     // ─── SEND INVITE ───
@@ -125,6 +128,10 @@ export class InvitesService {
                 );
             }
         }
+
+        // The plan's team size. A seat is taken the moment the invitation is
+        // open, not when it is accepted.
+        if (BILLED_ROLES.includes(dto.role)) await this.entitlements.assertSeatAvailable(orgId);
 
         await this.assertMayEmail(userId, email);
 
@@ -290,6 +297,12 @@ export class InvitesService {
         if (!invite) throw new NotFoundException('Invitation not found');
         if (invite.status === InviteStatus.ACCEPTED) {
             throw new ConflictException('This invitation has already been accepted.');
+        }
+        // Re-sending a live invitation takes no new seat; reviving a cancelled
+        // or lapsed one does.
+        const isStillOpen = deriveInviteState(invite) === 'PENDING';
+        if (!isStillOpen && BILLED_ROLES.includes(invite.role)) {
+            await this.entitlements.assertSeatAvailable(orgId, invite.id);
         }
         await this.assertMayEmail(userId, invite.email);
 

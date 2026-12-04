@@ -11,19 +11,23 @@ describe('usageCharges', () => {
         expect(c.lines).toEqual([
             { key: 'conversations', quantity: 1_234, unitPrice: 0.2, amount: 24_680 },
             { key: 'callingMinutes', quantity: 100, unitPrice: 0.35, amount: 3_500 },
-            { key: 'members', quantity: 2, unitPrice: 1000, amount: 200_000 },
             { key: 'instagram', quantity: 1, unitPrice: 799, amount: 79_900 },
         ]);
-        expect(c.subtotal).toBe(308_080);
-        expect(c.tax).toBe(55_454);
-        expect(c.total).toBe(363_534);
+        expect(c.subtotal).toBe(108_080);
+        expect(c.tax).toBe(19_454);
+        expect(c.total).toBe(127_534);
     });
 
     it('prices dollar bills in cents to the nearest cent, without GST', () => {
         const c = usageCharges(basic, 'USD', busy);
-        expect(c.lines.map((l) => l.amount)).toEqual([296, 40, 2_400, 999]);
+        expect(c.lines.map((l) => l.amount)).toEqual([296, 40, 999]);
         expect(c.tax).toBe(0);
-        expect(c.total).toBe(3_735);
+        expect(c.total).toBe(1_335);
+    });
+
+    it('never charges for team members: a team over the plan is stopped, not billed', () => {
+        const c = usageCharges(basic, 'INR', { conversations: 0, callingMinutes: 0, members: 40, instagramAccounts: 0 });
+        expect(c.total).toBe(0);
     });
 
     it('charges nothing within the allowances', () => {

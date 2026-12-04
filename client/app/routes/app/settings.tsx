@@ -26,6 +26,9 @@ import { cn } from "~/lib/utils";
 import { useAuthStore } from "~/stores/auth.store";
 import { useThemeStore } from "~/stores/theme.store";
 import { useCurrentOrg, useOrgMembers, useOrgInvites } from "~/hooks/use-org-queries";
+import { useEntitlements } from "~/hooks/use-billing";
+import { ReadOnlyExempt, useIsWorkspaceReadOnly, WorkspaceReadOnlyProvider } from "~/lib/workspace-read-only";
+import { SEAT_ROLES } from "~/components/app/settings/keep-seats-dialog";
 import {
   useUpdateOrganizationMutation,
   useDeleteOrganizationMutation,
@@ -159,7 +162,10 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: "VENDOR", label: "Vendor" },
 ];
 
-const OWNER_ADMIN_ONLY = "Only the workspace owner and admins can change these settings.";
+/** Settings tabs that stay usable in a read-only workspace: paying, and the person's own account. */
+const TABS_USABLE_WHEN_READ_ONLY = ["billing", "security", "appearance"];
+
+const OWNER_ADMIN_ONLY ="Only the workspace owner and admins can change these settings.";
 
 const AVATAR_COLORS = [
   "bg-brand text-brand-foreground",
@@ -270,7 +276,13 @@ function InviteForm({ orgId, onDone }: { orgId: string; onDone: () => void }) {
   const needsVendor = role === "VENDOR";
   const needsSections = isSectionScopedRole(role);
 
-  const canSend = !!email.trim() && (!needsVendor || !!vendorScope);
+  const { data: entitlements } = useEntitlements(orgId);
+  const maxTeamMembers = entitlements?.limits.teamMembers ?? null;
+  const isTeamFull = maxTeamMembers !== null && (entitlements?.used.teamMembers ?? 0) >= maxTeamMembers;
+  // Viewers and vendors hold no seat, so they can still be invited.
+  const isBlockedByPlan = isTeamFull && SEAT_ROLES.includes(role);
+
+  const canSend = !!email.trim() && (!needsVendor || !!vendorScope) && !isBlockedByPlan;
 
   function handleSendInvite() {
     if (!canSend) return;
@@ -317,6 +329,19 @@ function InviteForm({ orgId, onDone }: { orgId: string; onDone: () => void }) {
           <X />
         </Button>
       </div>
+
+      {maxTeamMembers !== null && (
+        <p className="text-caption text-muted-foreground">
+          {entitlements?.used.teamMembers} of {maxTeamMembers} team seats used, counting open invitations. Viewers and vendors don't take a seat.
+          {isBlockedByPlan && (
+            <>
+              {" "}
+              <Link to="/settings/billing" className="font-medium text-foreground underline">Upgrade your plan</Link>, or remove a member or
+              invitation first.
+            </>
+          )}
+        </p>
+      )}
 
       {needsVendor && <VendorPicker value={vendorScope} onChange={setVendorScope} />}
 
@@ -1622,6 +1647,7 @@ export default function SettingsPage() {
   // here; Security and Appearance are their own.
   const INFLUENCER_TABS = ["channels", "security", "appearance"];
   const [showInvite, setShowInvite] = useState(false);
+  const isWorkspaceReadOnly = useIsWorkspaceReadOnly();
   // Member whose section-access editor is open.
   const [accessMemberId, setAccessMemberId] = useState<string | null>(null);
   // Member being moved to Vendor, while their vendor is chosen.
@@ -1807,6 +1833,7 @@ export default function SettingsPage() {
         </aside>
 
         {/* Content */}
+        <WorkspaceReadOnlyProvider value={isWorkspaceReadOnly && !TABS_USABLE_WHEN_READ_ONLY.includes(activeTab)}>
         <div className="min-w-0 flex-1 space-y-4">
 
           {/* ─── GENERAL ─── */}
@@ -1946,6 +1973,7 @@ export default function SettingsPage() {
 
               {/* Only the owner may delete the workspace. */}
               {memberRole === "OWNER" && (
+                <ReadOnlyExempt>
                 <div className="rounded-xl bg-white dark:bg-gray-900 p-6 shadow-sm ring-1 ring-red-100">
                   <div className="flex items-start gap-3">
                     <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-red-100">
@@ -1965,6 +1993,7 @@ export default function SettingsPage() {
                     <DeleteWorkspaceDialog orgId={currentOrgId} name={org.name} onClose={() => setDeletingWorkspace(false)} />
                   )}
                 </div>
+                </ReadOnlyExempt>
               )}
             </>
           )}
@@ -2311,6 +2340,7 @@ export default function SettingsPage() {
           )}
 
         </div>
+        </WorkspaceReadOnlyProvider>
       </div>
 
       {/* Org-setup sheet — handles both "upgrade personal to org" and

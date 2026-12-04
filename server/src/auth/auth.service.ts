@@ -91,6 +91,10 @@ export class AuthService {
   // ─── AUTH FLOWS ───
 
   async signup(dto: SignupDto) {
+    // Waitlist on: new accounts come only from an approved access request or a team invite.
+    if (this.config.get<boolean>('accessRequired')) {
+      throw new ForbiddenException('Sign-up is by approval. Request access instead.');
+    }
     const user = await this.userService.create({
       email: dto.email,
       password: dto.password,
@@ -121,15 +125,19 @@ export class AuthService {
       });
       throw new HttpException('Too many incorrect codes. Request a new code and try again.', HttpStatus.TOO_MANY_REQUESTS);
     }
-    const user = await this.userService.verifyEmail(userId, code);
+    const verifiedUser = await this.userService.verifyEmail(userId, code);
+    return this.signInVerifiedUser(verifiedUser.id);
+  }
 
+  /** Signs in an account whose email is verified: after the email code, or after an access link. */
+  async signInVerifiedUser(userId: string) {
     // Pull a typed row so the super-admin flag has the right type without any casts.
-    const fullUser = await this.prisma.user.findUniqueOrThrow({
-      where: { id: user.id },
-      select: { id: true, email: true, isSuperAdmin: true },
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, email: true, firstName: true, lastName: true, avatarUrl: true, isSuperAdmin: true },
     });
-    await this.syncSuperAdminFlag(fullUser);
-    const isSuperAdmin = fullUser.isSuperAdmin;
+    await this.syncSuperAdminFlag(user);
+    const isSuperAdmin = user.isSuperAdmin;
 
     const userWithMemberships = await this.userService.findByIdWithMemberships(user.id);
     const membership = userWithMemberships?.memberships[0];

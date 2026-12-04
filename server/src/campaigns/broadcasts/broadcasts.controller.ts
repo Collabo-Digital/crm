@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../auth/decorators/require-permissions.decorator';
 import { RequireSection } from '../../auth/decorators/require-section.decorator';
+import { RequireFeature } from '../../billing/require-feature.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import type { SessionPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { CAMPAIGN_EDITORS, CAMPAIGN_READERS } from '../campaign-roles';
@@ -52,6 +53,8 @@ export class BroadcastsController {
     }
 
     @Get('broadcasts')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_READERS)
     @RequirePermissions('campaigns.view')
     list(@CurrentUser() user: SessionPayload, @Query() q: QueryBroadcastsDto) {
@@ -59,6 +62,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('campaigns.manage')
     create(@CurrentUser() user: SessionPayload, @Body() dto: SaveBroadcastDto) {
@@ -66,6 +71,8 @@ export class BroadcastsController {
     }
 
     @Get('broadcasts/:id')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_READERS)
     @RequirePermissions('campaigns.view')
     get(@CurrentUser() user: SessionPayload, @Param('id') id: string) {
@@ -73,6 +80,8 @@ export class BroadcastsController {
     }
 
     @Get('broadcasts/:id/recipients')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_READERS)
     @RequirePermissions('campaigns.view')
     recipients(@CurrentUser() user: SessionPayload, @Param('id') id: string, @Query() q: QueryRecipientsDto) {
@@ -80,6 +89,8 @@ export class BroadcastsController {
     }
 
     @Patch('broadcasts/:id')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('campaigns.manage')
     update(@CurrentUser() user: SessionPayload, @Param('id') id: string, @Body() dto: SaveBroadcastDto) {
@@ -87,6 +98,8 @@ export class BroadcastsController {
     }
 
     @Delete('broadcasts/:id')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('campaigns.manage')
     remove(@CurrentUser() user: SessionPayload, @Param('id') id: string) {
@@ -94,6 +107,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/duplicate')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('campaigns.manage')
     duplicate(@CurrentUser() user: SessionPayload, @Param('id') id: string) {
@@ -101,6 +116,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/preview')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_READERS)
     @RequirePermissions('campaigns.view')
     preview(@CurrentUser() user: SessionPayload, @Param('id') id: string) {
@@ -108,6 +125,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/test')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('broadcasts.send')
     test(@CurrentUser() user: SessionPayload, @Param('id') id: string, @Body() dto: TestSendDto) {
@@ -115,6 +134,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/send')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('broadcasts.send')
     send(@CurrentUser() user: SessionPayload, @Param('id') id: string, @Body() dto: ScheduleBroadcastDto) {
@@ -122,6 +143,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/cancel')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('broadcasts.send')
     cancel(@CurrentUser() user: SessionPayload, @Param('id') id: string) {
@@ -129,6 +152,8 @@ export class BroadcastsController {
     }
 
     @Post('broadcasts/:id/retry')
+
+    @RequireFeature('broadcasts')
     @Roles(...CAMPAIGN_EDITORS)
     @RequirePermissions('broadcasts.send')
     retry(@CurrentUser() user: SessionPayload, @Param('id') id: string) {

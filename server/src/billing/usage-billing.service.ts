@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BillingPlan, Prisma, SubscriptionStatus, UsageBill, UsageBillStatus, UserRole } from '@prisma/client';
+import { BillingPlan, PlanChangeStatus, Prisma, SubscriptionStatus, UsageBill, UsageBillStatus, UserRole } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { RazorpayService } from './razorpay.service';
@@ -75,6 +75,8 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
                 subscriptionStatus: SubscriptionStatus.ACTIVE,
                 billingPlan: { in: USAGE_PRICED },
                 createdAt: { lt: periodRange(period).end },
+                // Free months: usage is billed from the first full month after they end.
+                OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: periodRange(period).start } }],
                 // Not yet billed, or a bill that may be taken up again.
                 usageBills: {
                     none: {
@@ -149,6 +151,24 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
         return taken.count ? this.prisma.usageBill.findUnique({ where: { organizationId_period: { organizationId, period } } }) : null;
     }
 
+    /** A month that had two plans (an upgrade or downgrade in it) is billed with the larger one's allowances. */
+    private async highestPlanIn(organizationId: string, period: string, livePlan: BillingPlan): Promise<BillingPlan> {
+        const { start, end } = periodRange(period);
+        const changesInPeriod = await this.prisma.planChange.findMany({
+            where: {
+                organizationId,
+                status: { in: [PlanChangeStatus.SCHEDULED, PlanChangeStatus.APPLIED] },
+                OR: [{ createdAt: { gte: start, lt: end } }, { effectiveAt: { gte: start, lt: end } }],
+            },
+            select: { fromPlan: true, toPlan: true },
+        });
+        const monthlyPrice = (plan: BillingPlan) => pricingPlan(plan).price?.INR ?? 0;
+        return changesInPeriod
+            .flatMap((change) => [change.fromPlan, change.toPlan])
+            .filter((plan) => USAGE_PRICED.includes(plan))
+            .reduce((highest, plan) => (monthlyPrice(plan) > monthlyPrice(highest) ? plan : highest), livePlan);
+    }
+
     private async charge(bill: UsageBill): Promise<Prisma.UsageBillUpdateInput> {
         const org = await this.prisma.organization.findUniqueOrThrow({
             where: { id: bill.organizationId },
@@ -165,9 +185,10 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
 
         // The month's usage is fixed on the first attempt, so a retry charges the same.
         const usage = (bill.usage as Usage | null) ?? (await this.usage.usage(bill.organizationId, bill.period));
-        const charges = usageCharges(pricingPlan(onPlan.plan), onPlan.currency, usage);
+        const billedPlan = await this.highestPlanIn(bill.organizationId, bill.period, onPlan.plan);
+        const charges = usageCharges(pricingPlan(billedPlan), onPlan.currency, usage);
         const priced = {
-            plan: onPlan.plan,
+            plan: billedPlan,
             currency: onPlan.currency,
             usage: usage as unknown as Prisma.InputJsonValue,
             lines: charges.lines as unknown as Prisma.InputJsonValue,

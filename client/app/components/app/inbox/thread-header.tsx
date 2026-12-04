@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, ChevronDown, Clock, EllipsisVertical, PanelRight, RotateCcw, UserPlus, UserRound, Users } from "lucide-react";
 
 import { CallButton } from "~/components/app/calls/call-button";
+import { usePlanFeature } from "~/hooks/use-billing";
 import { CHANNEL_ICON, ChannelBadge } from "~/components/app/channel-badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -69,7 +70,8 @@ export function ThreadHeader({
   const assignable = canAssignOthers ? members : members.filter((m) => m.id === me?.userId);
   const assigneePresence = assignee ? members.find((m) => m.id === assignee.id)?.presence : undefined;
   const isClosed = status === "CLOSED";
-  const canCall = canReply && conversation.platform === "WHATSAPP" && !contact.isGroup && !contact.blockedAt;
+  const hasWhatsappCalling = usePlanFeature("whatsappCalling") === true;
+  const canCall = hasWhatsappCalling && canReply && conversation.platform === "WHATSAPP" && !contact.isGroup && !contact.blockedAt;
   const showTeams = teams.length > 0 || !!team;
   const ChannelIcon = CHANNEL_ICON[channel.platform];
 
