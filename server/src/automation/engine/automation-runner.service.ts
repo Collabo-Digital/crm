@@ -25,6 +25,7 @@ import { latestPackTemplate, pickPackTemplate } from '../../campaigns/templates/
 import { resolveReportingTimeZone } from '../../common/utils/zoned-date.util';
 import { parseStoreProfileSettings } from '../../organization-settings/schemas/store-profile-settings.schema';
 import { CART_TRIGGERS, SendMessageConfigT, StepDef, parseDefinition } from '../blocks/definition.schema';
+import { liveCheckout } from '../../commerce/shopify-recovery';
 import { readCartDiscount } from '../pack/cart-discount';
 import { Flow, FlowStep, FlowVariables, interpolate, toMinutes } from './flow';
 import { HttpRequestError, guardedRequest } from './http-request';
@@ -68,6 +69,7 @@ type StopReason = 'order_placed' | 'replied' | 'opted_out';
 
 /** What every step of one execution reads: the store's name and time zone, and on cart runs the pack's discount. */
 interface RunEnv {
+    recovery?: { id: string; url: string } | null;
     vars: Record<string, string>;
     timeZone: string;
 }
@@ -298,6 +300,13 @@ export class AutomationRunner {
                 });
             }
         }
+        if (flow.trigger.config.event === 'checkout_abandoned') {
+            const event = run.eventId ? await this.prisma.automationEvent.findUnique({ where: { id: run.eventId }, select: { payload: true } }) : null;
+            const id = (event?.payload as { raw?: { checkoutId?: unknown } } | null)?.raw?.checkoutId;
+            if (typeof id !== 'string') return { vars, timeZone, recovery: null };
+            const url = await liveCheckout(this.prisma, run.organizationId, id);
+            return { vars, timeZone, recovery: url ? { id, url } : null };
+        }
         return { vars, timeZone };
     }
 
@@ -393,6 +402,7 @@ export class AutomationRunner {
     // ─── Blocks ───────────────────────────────────────────────────────
 
     private async sendMessage(s: StepState, step: StepDef): Promise<Outcome> {
+        if (s.env.recovery === null) return { kind: 'skip', reason: 'checkout_unavailable', output: { skipped: 'checkout_unavailable' } };
         const m = step.config as SendMessageConfigT;
         const text = interpolate(m.message, s.vars);
         const options = m.options.map((o) => o.trim()).filter(Boolean);
@@ -443,7 +453,11 @@ export class AutomationRunner {
      */
     private async deliverSlot(s: StepState, step: FlowStep, payload: OutboundPayload): Promise<Outcome> {
         const outcome = await this.deliver(s, step, payload);
-        return outcome.kind === 'fail' && outcome.output?.refusal === 'opted_out' ? { kind: 'skip', reason: 'opted_out', output: { skipped: 'opted_out' } } : outcome;
+        if (outcome.kind === 'fail') {
+            const reason = outcome.output?.refusal;
+            if (reason === 'opted_out' || reason === 'no_opt_in') return { kind: 'skip', reason, output: { skipped: reason } };
+        }
+        return outcome;
     }
 
     private async templatePayload(s: StepState, m: SendMessageConfigT): Promise<OutboundPayload | Halt> {
@@ -466,7 +480,14 @@ export class AutomationRunner {
                 values.header = { mediaId: 'pending-upload' };
                 continue;
             }
-            const value = interpolate(m.templateValues[p.key] ?? '', s.vars).trim();
+            const binding = m.templateValues[p.key] ?? '';
+            if (s.env.recovery && binding.includes('checkout.cart_path')) return fail('Use the direct Shopify checkout URL instead of a cart redirect.');
+            const value = interpolate(binding, s.vars).trim();
+            if (s.env.recovery && p.component === 'button' && binding.includes('checkout.url')) {
+                const buttons = components.find((c) => c.type === 'BUTTONS')?.buttons as Array<{ url?: string }> | undefined;
+                const url = buttons?.[p.buttonIndex!]?.url?.replace('{{1}}', () => value);
+                if (url !== s.env.recovery.url) return fail('The template button must match the Shopify checkout URL exactly.');
+            }
             if (!value) return fail(`The template value "${p.name}" is empty for this person.`);
             values[p.key] = value;
         }
@@ -701,6 +722,7 @@ export class AutomationRunner {
     }
 
     private async deliver(s: StepState, step: FlowStep, payload: OutboundPayload): Promise<Outcome> {
+        if (s.env.recovery && payload.type === 'template') payload = { ...payload, recovery: s.env.recovery };
         const gated = await this.sendGate(s, payload);
         if (gated) return gated;
         const conversationId = await this.conversationId(s);
@@ -1018,7 +1040,13 @@ export class AutomationRunner {
             context: ctx,
         };
         // The run's own variables win: an event's or a step's value is about this run.
-        return { run, ctx, env, contact, conversation, facts, vars: { ...env.vars, ...variablesFor(facts) } };
+        const vars = { ...env.vars, ...variablesFor(facts) };
+        if (env.recovery !== undefined) {
+            delete vars['checkout.cart_path']; // also discard legacy values persisted on waiting runs
+            vars['checkout.url'] = env.recovery?.url ?? '';
+            vars['checkout.url_path'] = env.recovery?.url.replace(/^https:\/\/[^/]+\//, '') ?? '';
+        }
+        return { run, ctx, env, contact, conversation, facts, vars };
     }
 
     private async conversationId(s: StepState): Promise<string> {

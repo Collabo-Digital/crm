@@ -54,6 +54,8 @@ export type OutboundPayload =
     }
     | {
         type: 'template';
+        /** Internal checkout binding, never forwarded to Meta. */
+        recovery?: { id: string; url: string };
         name: string;
         language: string;
         /** Meta's template `components` with parameters filled in. */
@@ -113,7 +115,7 @@ export interface GateInput {
     origin: SendOrigin;
     /** onBusinessApp: a coexistence number, which cannot send catalog messages through the API. */
     channel: { status: ChannelStatus; isEnabled: boolean; sendsPaused: boolean; onBusinessApp?: boolean };
-    contact: { blockedAt: Date | null; optedOutAt: Date | null };
+    contact: { blockedAt: Date | null; optedOutAt: Date | null; optInAt?: Date | null };
     /** A WhatsApp group's chat; `closed` says why it cannot be messaged, if it cannot. */
     group?: { closed: string | null } | null;
     window: ReplyWindow;
@@ -128,6 +130,7 @@ export type SendRefusal =
     | 'channel_unavailable'
     | 'contact_blocked'
     | 'opted_out'
+    | 'no_opt_in'
     | 'window_closed'
     | 'unsupported_on_platform'
     | 'invalid_payload';
@@ -172,6 +175,9 @@ export function checkSend(input: GateInput): GateResult {
     if (payload.type === 'template') {
         if (payload.category === 'MARKETING' && contact.optedOutAt) {
             return refuse('opted_out', 'This customer opted out of marketing messages.');
+        }
+        if (payload.category === 'MARKETING' && !contact.optInAt) {
+            return refuse('no_opt_in', 'Record this customer’s marketing permission before sending a promotion.');
         }
         return { ok: true, humanAgentTag: false };
     }

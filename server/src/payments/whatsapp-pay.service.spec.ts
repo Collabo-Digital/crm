@@ -18,7 +18,7 @@ function build(open: Array<ReturnType<typeof request>> = []) {
         },
     };
     const sender = { send: jest.fn(async (): Promise<Record<string, unknown>> => ({ ok: true, messageId: 'wamid' })) };
-    const links = { onClose: jest.fn(), toView: jest.fn() };
+    const links = { onApplied: jest.fn(), onClose: jest.fn(), toView: jest.fn() };
     const events = { onOrder: jest.fn() };
     const service = new WhatsAppPayService(prisma as any, {} as any, {} as any, sender as any, links as any, events as any);
     return { service, prisma, sender, links };

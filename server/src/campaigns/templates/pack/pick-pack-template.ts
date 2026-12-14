@@ -11,6 +11,11 @@ export interface PackTemplateRow {
     updatedAt: Date;
 }
 
+// Earlier cart reminders point at the CRM. Never fall back to them
+// while the direct Shopify templates are under review.
+export const usablePackVersion = (row: Pick<PackTemplateRow, 'packSlot' | 'packVersion'>) =>
+    !row.packSlot?.startsWith('cart_reminder_') || (row.packVersion ?? 0) >= 3;
+
 const rank = (t: PackTemplateRow, category: TemplateCategoryName) =>
     // Approved in the slot's own category first: a utility slot Meta moved to
     // marketing still sends, but at the marketing price and not to people who
@@ -25,7 +30,7 @@ const rank = (t: PackTemplateRow, category: TemplateCategoryName) =>
  */
 export function pickPackTemplate<T extends PackTemplateRow>(rows: T[], slot: string, category: TemplateCategoryName, language = 'en'): T | null {
     const best = rows
-        .filter((t) => t.packSlot === slot && t.language === language && t.status === 'APPROVED')
+        .filter((t) => usablePackVersion(t) && t.packSlot === slot && t.language === language && t.status === 'APPROVED')
         .sort((a, b) => rank(a, category) - rank(b, category) || (b.packVersion ?? 0) - (a.packVersion ?? 0) || b.updatedAt.getTime() - a.updatedAt.getTime());
     return best[0] ?? null;
 }
@@ -33,7 +38,7 @@ export function pickPackTemplate<T extends PackTemplateRow>(rows: T[], slot: str
 /** The slot's newest template whatever its status: what to show while none is approved. */
 export function latestPackTemplate<T extends PackTemplateRow>(rows: T[], slot: string, language = 'en'): T | null {
     const all = rows
-        .filter((t) => t.packSlot === slot && t.language === language)
+        .filter((t) => usablePackVersion(t) && t.packSlot === slot && t.language === language)
         .sort((a, b) => (b.packVersion ?? 0) - (a.packVersion ?? 0) || b.updatedAt.getTime() - a.updatedAt.getTime());
     return all[0] ?? null;
 }

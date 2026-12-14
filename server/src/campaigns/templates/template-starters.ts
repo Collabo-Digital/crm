@@ -180,12 +180,11 @@ export const templateStarters = (appUrl: string): TemplateStarter[] => [
             category: 'MARKETING',
             parameterFormat: 'POSITIONAL',
             body: {
-                text: 'Hi {{1}}, you left a few things in your cart. They are still waiting for you — finish checking out before they sell out.',
-                examples: { 1: 'Ananya' },
+                text: 'Hi {{1}}, you left a few things in your cart. Complete your order here: {{2}} Reply if you need help.',
+                examples: { 1: 'Ananya', 2: 'https://example.myshopify.com/123/checkouts/abc/recover?key=sample' },
             },
             footer: 'Tap Stop promotions to opt out',
-            // Your store's address, then {{1}}: automations fill in the rest of Shopify's recovery link ({{checkout.url_path}}).
-            buttons: [{ type: 'URL', text: 'Return to cart', url: 'https://example.com/{{1}}', example: '12345/checkouts/c8f2a/recover?key=k1' }, STOP_BUTTON],
+            buttons: [STOP_BUTTON],
         },
     },
     {

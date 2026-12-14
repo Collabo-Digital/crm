@@ -93,8 +93,8 @@ describe('BroadcastMaintenance: sending broadcasts', () => {
         const t = build({ sending: sending(120), pending: [], liveJobs: [{ kind: 'finish', broadcastId: 'b1' }] });
         await t.sweeper.settleSending(NOW);
         expect(t.prisma.broadcast.updateMany).toHaveBeenCalledWith({
-            where: { id: 'b1', status: BroadcastStatus.SENDING },
-            data: { status: BroadcastStatus.COMPLETED, completedAt: NOW },
+            where: { id: 'b1', status: BroadcastStatus.SENDING, recipients: { none: { status: { in: ['PENDING', 'QUEUED'] } } } },
+            data: { status: BroadcastStatus.COMPLETED, completedAt: NOW, failureReason: null },
         });
     });
 
@@ -105,7 +105,7 @@ describe('BroadcastMaintenance: sending broadcasts', () => {
         expect(t.prisma.broadcastRecipient.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({ where: { id: { in: ['r1'] }, status: R.PENDING }, data: expect.objectContaining({ status: R.FAILED }) }),
         );
-        expect(t.prisma.broadcast.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: BroadcastStatus.COMPLETED, completedAt: NOW } }));
+        expect(t.prisma.broadcast.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: BroadcastStatus.COMPLETED, completedAt: NOW, failureReason: null } }));
     });
 });
 

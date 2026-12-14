@@ -188,12 +188,12 @@ export class MessageIngestService {
                         await this.consent.record(tx, contact, ConsentType.OPT_OUT, 'keyword', {
                             messageId: message.id,
                             text: input.content.text ?? input.consentPayload,
-                        });
-                    } else if (contact.optedOutAt && isOptInText(input.content.text)) {
+                        }, null, input.occurredAt);
+                    } else if (isOptInText(input.content.text)) {
                         await this.consent.record(tx, contact, ConsentType.OPT_IN, 'keyword', {
                             messageId: message.id,
                             text: input.content.text,
-                        });
+                        }, null, input.occurredAt);
                     }
                     if (input.event && !input.standby && !contact.blockedAt) {
                         eventId = (await this.automationEvents.record(tx, {
@@ -432,58 +432,71 @@ export class MessageIngestService {
             error?: { code: string | null; message: string | null } | null;
         },
     ): Promise<boolean> {
-        const message = await this.prisma.message.findFirst({
-            where: { channelId: channel.id, externalId, direction: MessageDirection.OUTBOUND },
-            select: { id: true, status: true, conversationId: true, contactId: true, organizationId: true, sentAt: true },
+        // Serialize receipts for one message only. Commit the transition,
+        // contact statistics and broadcast attribution as a single unit.
+        const result = await this.prisma.$transaction(async (tx) => {
+            const [message] = await tx.$queryRaw<Array<{
+                id: string; status: MessageStatus; conversationId: string | null;
+                contactId: string | null; organizationId: string; sentAt: Date | null;
+            }>>`SELECT id, status, conversation_id AS "conversationId", contact_id AS "contactId",
+                       organization_id AS "organizationId", sent_at AS "sentAt"
+                FROM messages
+                WHERE channel_id = ${channel.id} AND organization_id = ${channel.organizationId}
+                  AND external_id = ${externalId} AND direction = 'OUTBOUND'
+                FOR UPDATE`;
+            if (!message) return null;
+            const advance = statusAdvances(message.status, update.status);
+            if (!advance && !update.pricing) return { message, advance };
+
+            const delivered = advance && STATUS_RANK[message.status] < STATUS_RANK.DELIVERED &&
+                STATUS_RANK[update.status] >= STATUS_RANK.DELIVERED && update.status !== MessageStatus.FAILED;
+            await tx.message.update({
+                where: { id: message.id },
+                data: {
+                    ...(advance ? { status: update.status } : {}),
+                    ...(update.status === MessageStatus.SENT && !message.sentAt ? { sentAt: update.at } : {}),
+                    ...(delivered ? { deliveredAt: update.at } : {}),
+                    ...(advance && update.status === MessageStatus.READ ? { readAt: update.at } : {}),
+                    // Played without a read receipt first: it was read too.
+                    ...(advance && update.status === MessageStatus.PLAYED && STATUS_RANK[message.status] < STATUS_RANK.READ ? { readAt: update.at } : {}),
+                    ...(advance && update.status === MessageStatus.FAILED
+                        ? {
+                            failedAt: update.at,
+                            errorCode: update.error?.code ?? null,
+                            // Meta's words for a status-webhook failure, translated the same way as a refused send.
+                            errorMessage: update.error ? describeSendFailure(update.error.code ? Number(update.error.code) : undefined, update.error.message ?? 'WhatsApp could not deliver this message.') : null,
+                        }
+                        : {}),
+                    ...(update.pricing ? { pricing: update.pricing as Prisma.InputJsonValue } : {}),
+                },
+            });
+            if (advance && message.contactId) {
+                const field =
+                    delivered
+                        ? 'deliveredCount'
+                        : update.status === MessageStatus.FAILED
+                            ? 'failedCount'
+                            : null;
+                if (field) await this.bumpDailyStat(tx, message.organizationId, message.contactId, update.at, field);
+                if (update.status === MessageStatus.FAILED) {
+                    await tx.channelContact.update({ where: { id: message.contactId }, data: { outboundFailedCount: { increment: 1 } } });
+                    const code = update.error?.code ? Number(update.error.code) : undefined;
+                    if (isRecipientFailure(code)) await noteRecipientFailure(tx, message.contactId, update.at);
+                } else if (STATUS_RANK[update.status] >= STATUS_RANK.DELIVERED) {
+                    // Read or played without a "delivered" first was delivered too.
+                    await clearRecipientFailures(tx, message.contactId);
+                }
+            }
+            if (advance) await this.broadcastTracker.onStatus(message.id, update.status, update.at, update.error, tx);
+            return { message, advance };
         });
-        if (!message) {
-            // Meta can report on a message before our send has saved its id.
+        if (!result) {
             if (Date.now() - update.at.getTime() < STATUS_GRACE_MS && (await this.hasSendInFlight(channel))) {
                 throw new StatusBeforeMessage(externalId);
             }
             return false;
         }
-        const advance = statusAdvances(message.status, update.status);
-        if (!advance && !update.pricing) return false;
-
-        await this.prisma.message.update({
-            where: { id: message.id },
-            data: {
-                ...(advance ? { status: update.status } : {}),
-                ...(update.status === MessageStatus.SENT && !message.sentAt ? { sentAt: update.at } : {}),
-                ...(advance && update.status === MessageStatus.DELIVERED ? { deliveredAt: update.at } : {}),
-                ...(advance && update.status === MessageStatus.READ ? { readAt: update.at } : {}),
-                // Played without a read receipt first: it was read too.
-                ...(advance && update.status === MessageStatus.PLAYED && STATUS_RANK[message.status] < STATUS_RANK.READ ? { readAt: update.at } : {}),
-                ...(advance && update.status === MessageStatus.FAILED
-                    ? {
-                        failedAt: update.at,
-                        errorCode: update.error?.code ?? null,
-                        // Meta's words for a status-webhook failure, translated the same way as a refused send.
-                        errorMessage: update.error ? describeSendFailure(update.error.code ? Number(update.error.code) : undefined, update.error.message ?? 'WhatsApp could not deliver this message.') : null,
-                    }
-                    : {}),
-                ...(update.pricing ? { pricing: update.pricing as Prisma.InputJsonValue } : {}),
-            },
-        });
-        if (advance && message.contactId) {
-            const field =
-                update.status === MessageStatus.DELIVERED
-                    ? 'deliveredCount'
-                    : update.status === MessageStatus.FAILED
-                        ? 'failedCount'
-                        : null;
-            if (field) await this.bumpDailyStat(this.prisma, message.organizationId, message.contactId, update.at, field);
-            if (update.status === MessageStatus.FAILED) {
-                await this.prisma.channelContact.update({ where: { id: message.contactId }, data: { outboundFailedCount: { increment: 1 } } });
-                const code = update.error?.code ? Number(update.error.code) : undefined;
-                if (isRecipientFailure(code)) await noteRecipientFailure(this.prisma, message.contactId, update.at);
-            } else if (STATUS_RANK[update.status] >= STATUS_RANK.DELIVERED) {
-                // Read or played without a "delivered" first was delivered too.
-                await clearRecipientFailures(this.prisma, message.contactId);
-            }
-        }
-        if (advance) await this.broadcastTracker.onStatus(message.id, update.status, update.at, update.error);
+        const { message, advance } = result;
         // Pricing alone changes nothing an open inbox shows.
         if (advance && message.conversationId) {
             this.events.publish(message.organizationId, { type: 'message.updated', conversationId: message.conversationId, messageId: message.id });
@@ -729,7 +742,6 @@ export class MessageIngestService {
                 ...(customerId && !existing.customerId ? { customerId } : {}),
                 ...(isNewest ? { lastMessageAt: opts.at, lastMessagePreview: opts.preview } : {}),
                 ...(opts.inbound && opts.live ? { unreadCount: { increment: 1 } } : {}),
-                ...(opts.opensWindow ? { lastInboundAt: opts.at } : {}),
                 ...(opts.inbound && opts.live && !existing.awaitingReplySince ? { awaitingReplySince: opts.at } : {}),
                 ...(!opts.inbound && opts.live ? { lastOutboundAt: opts.at } : {}),
                 ...(opts.businessReply
@@ -740,6 +752,14 @@ export class MessageIngestService {
                     : {}),
             },
         });
+        if (opts.opensWindow) {
+            // The previous UPDATE holds the row lock. Use the returned clock,
+            // not the snapshot taken before another worker could have written.
+            if (!updated.lastInboundAt || opts.at > updated.lastInboundAt) {
+                await tx.conversation.update({ where: { id: updated.id }, data: { lastInboundAt: opts.at } });
+                updated.lastInboundAt = opts.at;
+            }
+        }
         return Object.assign(updated, { started: reopen });
     }
 

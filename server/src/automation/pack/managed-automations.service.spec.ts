@@ -25,7 +25,7 @@ function fakeRedis() {
 
 const SLOT_CATEGORY: Record<string, string> = { cart_reminder_1: 'MARKETING', cart_reminder_2: 'MARKETING', cart_reminder_3: 'MARKETING' };
 const approved = (...slots: string[]) =>
-    slots.map((slot, i) => ({ id: `t${i}`, packSlot: slot, packVersion: 1, status: 'APPROVED', category: SLOT_CATEGORY[slot] ?? 'UTILITY', language: 'en', updatedAt: new Date() }));
+    slots.map((slot, i) => ({ id: `t${i}`, packSlot: slot, packVersion: slot.startsWith('cart_reminder_') ? 3 : 1, status: 'APPROVED', category: SLOT_CATEGORY[slot] ?? 'UTILITY', language: 'en', updatedAt: new Date() }));
 const ALL = ['order_confirmed', 'cod_confirm', 'order_shipped', 'out_for_delivery', 'order_delivered', 'order_cancelled', 'refund_processed', 'gst_invoice', 'review_request', 'optin_confirmed', 'cart_reminder_1', 'cart_reminder_2', 'cart_reminder_3'];
 
 function harness(opts: { pack?: Row | null; shopify?: boolean; templates?: Row[]; merchantOn?: string[]; existing?: Row[]; channelId?: string } = {}) {

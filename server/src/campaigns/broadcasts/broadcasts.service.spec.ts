@@ -16,6 +16,7 @@ function setup(over: { broadcast?: Record<string, unknown>; template?: Record<st
             findFirst: jest.fn(async () => broadcast),
             findUnique: jest.fn(async () => broadcast),
             update: jest.fn(async ({ data }: any) => Object.assign(broadcast, data)),
+            updateMany: jest.fn(async ({ data }: any) => { Object.assign(broadcast, data); return { count: 1 }; }),
             create: jest.fn(async ({ data }: any) => ({ id: 'b_2', ...data })),
         },
         messageTemplate: { findUnique: jest.fn(async () => template) },
@@ -105,6 +106,17 @@ describe('broadcasts', () => {
             expect(queued[0][1]).toEqual({ kind: 'finish', broadcastId: 'b_1', attempt: 0, waiting: 900 });
         });
 
+        it('keeps stalled queued messages open for reconciliation', async () => {
+            const { service, prisma, broadcast, queued } = setup();
+            prisma.broadcastRecipient.count.mockResolvedValue(100);
+            prisma.broadcastRecipient.updateMany.mockResolvedValueOnce({ count: 0 });
+            prisma.broadcast.updateMany.mockResolvedValueOnce({ count: 0 });
+            await service.finishIfDone('b_1', 19, 100);
+            expect(prisma.broadcast.updateMany.mock.calls[0][0].where.recipients.none.status.in).toEqual(['PENDING', 'QUEUED']);
+            expect(broadcast.status).toBe(BroadcastStatus.SENDING);
+            expect(queued[0][1]).toMatchObject({ kind: 'finish' });
+        });
+
         it('closes a stalled broadcast, marking people never handed over as failed so they can be retried', async () => {
             const { service, prisma, broadcast, recipientUpdates, queued } = setup();
             prisma.broadcastRecipient.count.mockResolvedValue(40);
@@ -129,7 +141,7 @@ describe('broadcasts', () => {
 });
 
 describe('who a broadcast leaves out', () => {
-    const contact = (id: string) => ({ id, externalId: id, waId: id, phone: `+${id}`, displayName: null, addressBookName: null, username: null, attributes: null, blockedAt: null, optedOutAt: null, optInAt: null, customer: null });
+    const contact = (id: string) => ({ id, externalId: id, waId: id, phone: `+${id}`, displayName: null, addressBookName: null, username: null, attributes: null, blockedAt: null, optedOutAt: null, optInAt: new Date(), customer: null });
 
     it('counts only people a past broadcast reached, looked up a page at a time', async () => {
         const { service, prisma } = setup();

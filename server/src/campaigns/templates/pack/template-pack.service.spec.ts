@@ -185,14 +185,14 @@ describe('the ensure job', () => {
         expect(w.jobs.reconcileLater).toHaveBeenCalledWith(ORG, WABA);
     });
 
-    it('brings an account set up at pack version 1 up to version 2 with the till’s bill alone, its version 1 left as it is', async () => {
+    it('brings an account set up at pack version 1 without an online store up to version 3 with the till’s bill alone, its version 1 left as it is', async () => {
         const w = world({ pack: {
             id: 'pack_1', organizationId: ORG, channelId: 'ch_wa', wabaId: WABA, autoActivate: false, origin: 'backfill', version: 1, status: 'ready',
             stoppedReason: null, lastRunAt: null, settings: { sampleInvoice: `${ORG}/sample.pdf` },
         } });
         // Every template the pack made at version 1, whatever Meta made of them since.
         w.rows.push(...CORE.map((s) => w.row({ name: `collabo_${s.key}_v1`, packSlot: s.key, status: s.key === 'cod_confirm' ? 'PENDING' : 'APPROVED' })));
-        expect(TEMPLATE_PACK_VERSION).toBe(2);
+        expect(TEMPLATE_PACK_VERSION).toBe(3);
         await w.service.ensure(ORG, WABA, 'backfill');
         expect(w.created.map((c) => c.name)).toEqual(['collabo_store_bill_v2']);
         expect(w.created[0]).toMatchObject({ via: 'collabo', fields: { packSlot: 'store_bill', packVersion: 2, packSource: 'collabo', libraryTemplateName: null }, priority: Priority.BULK });
@@ -200,7 +200,7 @@ describe('the ensure job', () => {
         expect(w.created[0].draft!.header).toEqual({ format: 'DOCUMENT', storageKey: `${ORG}/sample.pdf`, mime: 'application/pdf', filename: 'sample-invoice.pdf' });
         expect(w.storage.save).not.toHaveBeenCalled();
         expect(w.rows.find((r) => r.name === 'collabo_store_bill_v1')).toMatchObject({ status: 'APPROVED', packVersion: 1 });
-        expect(w.pack()).toMatchObject({ status: 'ready', version: 2 });
+        expect(w.pack()).toMatchObject({ status: 'ready', version: 3 });
 
         // Started again: nothing more.
         w.created.length = 0;
@@ -229,7 +229,7 @@ describe('the ensure job', () => {
         refusedAt2.pack()!.settings = { refused: { store_bill: { version: 2, reason: 'No', at: 'x' } } };
         await refusedAt2.service.ensure(ORG, WABA, 'backfill');
         expect(refusedAt2.created).toHaveLength(0);
-        expect(refusedAt2.pack()).toMatchObject({ status: 'ready', version: 2 });
+        expect(refusedAt2.pack()).toMatchObject({ status: 'ready', version: 3 });
         const slot = (await refusedAt2.service.view(ORG)).slots.find((x) => x.slot === 'store_bill')!;
         expect(slot).toMatchObject({ state: 'attention', template: null, reason: 'Meta did not accept this template: No' });
     });

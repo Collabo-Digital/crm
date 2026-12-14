@@ -263,10 +263,10 @@ export function BroadcastComposer({ broadcast }: { broadcast: BroadcastDetail })
                   hours
                 </label>
                 <label className="flex items-center gap-2 text-body">
-                  <Checkbox checked={audience.requireOptIn} onCheckedChange={(on) => setAudience({ requireOptIn: on === true })} />
+                  <Checkbox disabled={template?.category === "MARKETING"} checked={template?.category === "MARKETING" || audience.requireOptIn} onCheckedChange={(on) => setAudience({ requireOptIn: on === true })} />
                   Only people with a recorded opt-in
                 </label>
-                <p className="text-micro text-muted-foreground">Blocked contacts are always left out, and people who opted out never get marketing.</p>
+                <p className="text-micro text-muted-foreground">Marketing always requires a recorded opt-in. Blocked contacts and marketing opt-outs are excluded from promotions.</p>
               </div>
             </div>
           )}

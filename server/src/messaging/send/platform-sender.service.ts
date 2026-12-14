@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ChannelPlatform, ChannelStatus, MessageDirection, MessageSource, MessageStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { liveCheckout } from '../../commerce/shopify-recovery';
 import { UsageMeter } from '../../billing/usage-meter';
 import { MetaGraphClient } from '../../channel/meta-graph.client';
 import { MetaGraphError } from '../../channel/meta-graph.types';
@@ -193,17 +194,49 @@ export class PlatformSenderService {
         if (handedOverAt(message.responsePayload)) return this.fail(message, undefined, UNCONFIRMED_SEND);
         const contact = message.contact;
         if (!contact) return this.fail(message, undefined, 'The contact was deleted, so this message was not sent.');
-        const payload = (message.body as { payload?: OutboundPayload }).payload;
+        let payload = (message.body as { payload?: OutboundPayload }).payload;
         if (!payload) return this.fail(message, undefined, 'Nothing to send.');
 
         const channel = await this.access.get(message.channelId);
         let handedOver = false;
+        let marketing = false;
         const handOver = async () => {
-            handedOver = await this.claim(message.id);
-            if (!handedOver) throw new AlreadyHandedOver();
+            handedOver = await this.claim(message.id, marketing);
+            if (!handedOver) {
+                // A losing worker must not fail a message already handed off.
+                const pending = await this.prisma.message.findUnique({
+                    where: { id: message.id }, select: { status: true, responsePayload: true, contact: { select: { blockedAt: true, optedOutAt: true, optInAt: true } } },
+                });
+                if (pending?.status === MessageStatus.QUEUED && !handedOverAt(pending.responsePayload) &&
+                    (!pending.contact || pending.contact.blockedAt || (marketing && (pending.contact.optedOutAt || !pending.contact.optInAt)))) {
+                    throw new UnsupportedSend('The contact is blocked or no longer eligible for this message.');
+                }
+                throw new AlreadyHandedOver();
+            }
         };
         let sent: { externalId: string; waId?: string };
         try {
+            if (channel.platform === ChannelPlatform.WHATSAPP && payload.type === 'template') {
+                const template = channel.wabaId && await this.prisma.messageTemplate.findUnique({
+                    where: { wabaId_name_language: { wabaId: channel.wabaId, name: payload.name, language: payload.language } },
+                    select: { category: true, status: true, packSlot: true, packVersion: true },
+                });
+                if (!template || template.status !== 'APPROVED') throw new UnsupportedSend('This template is no longer approved. Sync templates and try again.');
+                const cart = template.packSlot?.startsWith('cart_reminder_');
+                if (cart && (!payload.recovery || (template.packVersion ?? 0) < 3)) {
+                    throw new UnsupportedSend('Use the direct Shopify checkout reminder template.');
+                }
+                if (payload.recovery) {
+                    const url = await liveCheckout(this.prisma, message.organizationId, payload.recovery.id);
+                    if (!url || url !== payload.recovery.url || (cart && !payload.previewText?.includes(url))) {
+                        throw new UnsupportedSend('The Shopify checkout changed, was completed or is no longer connected.');
+                    }
+                }
+                marketing = template.category === 'MARKETING' || !!cart;
+                if (marketing && (contact.optedOutAt || !contact.optInAt)) throw new UnsupportedSend('Marketing permission is missing or withdrawn.');
+                payload = { ...payload, category: template.category };
+            }
+            if (contact.blockedAt) throw new UnsupportedSend('The contact is blocked.');
             sent =
                 payload.type === 'comment_reply'
                     ? { externalId: await this.replyToComment(channel, payload, handOver) }
@@ -340,6 +373,10 @@ export class PlatformSenderService {
             await this.prisma.$executeRaw(
                 patchChannelMetadataSql(channel.id, 'marketingMessages', { required: true, at: new Date().toISOString() }),
             );
+            const eligible = await this.prisma.channelContact.findFirst({
+                where: { id: contact.id, blockedAt: null, optedOutAt: null, optInAt: { not: null } }, select: { id: true },
+            });
+            if (!eligible) throw new UnsupportedSend('Marketing permission was withdrawn.');
             res = await send(true);
         }
         const id = res.data.messages?.[0]?.id;
@@ -517,9 +554,13 @@ export class PlatformSenderService {
     }
 
     /** Marks the row as on its way to Meta. False when another attempt already has. */
-    private async claim(messageId: string): Promise<boolean> {
+    private async claim(messageId: string, marketing: boolean): Promise<boolean> {
         const { count } = await this.prisma.message.updateMany({
-            where: { id: messageId, status: MessageStatus.QUEUED, responsePayload: { equals: Prisma.AnyNull } },
+            where: {
+                id: messageId, status: MessageStatus.QUEUED, responsePayload: { equals: Prisma.AnyNull },
+                // This predicate runs after media uploads and on every retry.
+                contact: { blockedAt: null, ...(marketing ? { optedOutAt: null, optInAt: { not: null } } : {}) },
+            },
             data: { responsePayload: { handedOverAt: new Date().toISOString() } },
         });
         return count === 1;
