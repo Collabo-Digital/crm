@@ -516,7 +516,7 @@ export class BroadcastsService {
             if (live?.status !== BroadcastStatus.SENDING) return;
             const { values, missing } = resolveValues(params, vars, contextOf(r.contact), mediaId);
             if (missing.length) {
-                await this.prisma.broadcastRecipient.updateMany({ where: { id: r.id, status: R.PENDING }, data: { status: R.SKIPPED, skipReason: 'missing_value' } });
+                await this.prisma.broadcastRecipient.updateMany({ where: { id: r.id, status: R.PENDING, attempts: r.attempts }, data: { status: R.SKIPPED, skipReason: 'missing_value' } });
                 continue;
             }
             try {
@@ -526,6 +526,7 @@ export class BroadcastsService {
                     conversationId,
                     origin: 'broadcast',
                     priority: broadcastPriority(batch),
+                    broadcastRecipient: { id: r.id, attempt: r.attempts },
                     idempotencyKey: `broadcast:${r.id}:${r.attempts}`,
                     payload: {
                         type: 'template',
@@ -536,19 +537,16 @@ export class BroadcastsService {
                         previewText: renderTemplate(components, values).body,
                     },
                 });
-                const { count } = await this.prisma.broadcastRecipient.updateMany({
-                    where: { id: r.id, status: R.PENDING },
-                    data: outcome.ok
-                        ? { status: R.QUEUED, messageId: outcome.messageId, queuedAt: new Date() }
-                        : outcome.code === 'opted_out' || outcome.code === 'contact_blocked'
-                            ? { status: R.SKIPPED, skipReason: outcome.code === 'opted_out' ? 'opted_out' : 'blocked' }
-                            : { status: R.FAILED, failedAt: new Date(), errorMessage: outcome.message },
+                if (outcome.ok) continue; // linked in the same transaction as the message
+                await this.prisma.broadcastRecipient.updateMany({
+                    where: { id: r.id, status: R.PENDING, attempts: r.attempts },
+                    data: outcome.code === 'opted_out' || outcome.code === 'no_opt_in' || outcome.code === 'contact_blocked'
+                        ? { status: R.SKIPPED, skipReason: outcome.code === 'contact_blocked' ? 'blocked' : outcome.code }
+                        : { status: R.FAILED, failedAt: new Date(), errorMessage: outcome.message },
                 });
-                // Stopped while this one was being handed over: its message is taken back too.
-                if (!count && outcome.ok) await this.withdrawMessages([outcome.messageId], 'Not sent: the broadcast was stopped.');
             } catch (err) {
                 await this.prisma.broadcastRecipient.updateMany({
-                    where: { id: r.id, status: R.PENDING },
+                    where: { id: r.id, status: R.PENDING, attempts: r.attempts },
                     data: { status: R.FAILED, failedAt: new Date(), errorMessage: err instanceof Error ? err.message : String(err) },
                 });
             }
@@ -579,7 +577,19 @@ export class BroadcastsService {
             if (count) failureReason = `Sending stalled, so ${count.toLocaleString('en-IN')} ${count === 1 ? 'person was' : 'people were'} not sent to. Use Retry failed to send to them.`;
             this.logger.warn(`Broadcast ${broadcastId}: closed after ${STALLED_CHECKS} checks without progress, ${waiting} still waiting`);
         }
-        await this.prisma.broadcast.update({ where: { id: broadcastId }, data: { status: BroadcastStatus.COMPLETED, completedAt: new Date(), failureReason } });
+        // An outbound worker can still be parked for hours. Never close a
+        // cancelled campaign or report a queued delivery as finished.
+        const closed = await this.prisma.broadcast.updateMany({
+            where: { id: broadcastId, status: BroadcastStatus.SENDING, recipients: { none: { status: { in: [R.PENDING, R.QUEUED] } } } },
+            data: { status: BroadcastStatus.COMPLETED, completedAt: new Date(), failureReason },
+        });
+        if (!closed.count) {
+            const active = await this.prisma.broadcast.updateMany({
+                where: { id: broadcastId, status: BroadcastStatus.SENDING },
+                data: { failureReason: failureReason ?? 'Waiting for queued messages to finish.' },
+            });
+            if (active.count) await this.queue.add('finish', { kind: 'finish', broadcastId, attempt: 0, waiting }, { delay: FINISH_CHECK_MS, removeOnComplete: true });
+        }
     }
 
     /** Stop for good: nobody else is sent to, and messages still waiting in the send queue are withdrawn. */

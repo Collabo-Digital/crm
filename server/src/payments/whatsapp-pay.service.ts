@@ -68,6 +68,11 @@ export class WhatsAppPayService implements OnModuleInit {
 
     onModuleInit() {
         this.events.onOrder((orderId, kinds) => this.orderChanged(orderId, kinds));
+        this.links.onApplied(async (link) => {
+            if (link.provider === PaymentProvider.WHATSAPP_PAY) {
+                await this.orderStatus(link, 'processing', 'Payment received. We are preparing your order.');
+            }
+        });
         this.links.onClose((keep, reason) => this.closeRequests(keep, reason));
     }
 
@@ -323,7 +328,7 @@ export class WhatsAppPayService implements OnModuleInit {
         if (p?.status !== 'captured') return false;
         const txn = p.transactions?.find((t) => t.status === 'success') ?? p.transactions?.[0];
         const offset = p.amount?.offset ?? 100;
-        const claimed = await this.links.settle(link, {
+        await this.links.settle(link, {
             status: PaymentLinkStatus.PAID,
             amountPaidPaise: Math.round(((p.amount?.value ?? 0) * 100) / offset),
             currency: p.currency ?? '',
@@ -331,7 +336,6 @@ export class WhatsAppPayService implements OnModuleInit {
             method: txn?.method?.type ?? null,
             source: 'WhatsApp Pay',
         });
-        if (claimed) await this.orderStatus(link, 'processing', 'Payment received. We are preparing your order.');
         return true;
     }
 

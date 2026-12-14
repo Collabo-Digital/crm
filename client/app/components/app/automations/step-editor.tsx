@@ -82,7 +82,7 @@ function variablesFor(ctx: EditorContext): string[] {
     ["invoice.number", "invoice.date", "invoice.total"].forEach((v) => saved.add(v));
   }
   if (event === "checkout_abandoned") {
-    ["checkout.first_name", "checkout.url", "checkout.url_path", "checkout.cart_path", "checkout.total", "checkout.items"].forEach((v) => saved.add(v));
+    ["checkout.first_name", "checkout.url", "checkout.url_path", "checkout.total", "checkout.items"].forEach((v) => saved.add(v));
     // The cart recovery discount, set in Campaigns → Automations.
     ["cart.discount_code", "cart.discount_text", "cart.discount_expiry"].forEach((v) => saved.add(v));
   }

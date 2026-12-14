@@ -6,8 +6,10 @@ const secondsAgo = (s: number) => new Date(Date.now() - s * 1000);
 
 function build(found: unknown, inFlight: unknown) {
     const prisma = {
+        $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+        $queryRaw: jest.fn().mockResolvedValue(found ? [found] : []),
         message: {
-            findFirst: jest.fn().mockResolvedValueOnce(found).mockResolvedValueOnce(inFlight),
+            findFirst: jest.fn().mockResolvedValueOnce(inFlight),
             update: jest.fn().mockResolvedValue({}),
         },
     };
@@ -31,7 +33,7 @@ describe('MessageIngestService.applyStatus', () => {
     it('drops an old status for an unknown message instead of retrying for ever', async () => {
         const { service, prisma } = build(null, { id: 'm1' });
         expect(await service.applyStatus(channel, 'wamid.1', { status: MessageStatus.DELIVERED, at: secondsAgo(180) })).toBe(false);
-        expect(prisma.message.findFirst).toHaveBeenCalledTimes(1);
+        expect(prisma.message.findFirst).not.toHaveBeenCalled();
     });
 
     it('does not tell open inboxes about a pricing-only update', async () => {
@@ -92,7 +94,7 @@ describe('a played voice message', () => {
         const at = secondsAgo(3);
         expect(await service.applyStatus(channel, 'wamid.1', { status: PLAYED, at })).toBe(true);
         expect(prisma.message.update.mock.calls[0][0].data).toEqual({ status: PLAYED, readAt: at });
-        expect(tracker.onStatus).toHaveBeenCalledWith('m1', PLAYED, at, undefined);
+        expect(tracker.onStatus).toHaveBeenCalledWith('m1', PLAYED, at, undefined, prisma);
     });
 
     it('keeps the time it was read when it was read first', async () => {

@@ -23,7 +23,7 @@ function zoneAt(hour: number): string {
 function collaboTemplate(slotKey: string, over: Row = {}): Row {
     const slot = pack.find((s) => s.key === slotKey)!;
     const variant = slot.variants.find((v) => v.source === 'collabo') as CollaboVariant;
-    const name = `collabo_${slotKey}_v1`;
+    const name = `collabo_${slotKey}_v${slot.version ?? 1}`;
     return {
         id: `tpl_${slotKey}`,
         organizationId: 'o',
@@ -35,7 +35,7 @@ function collaboTemplate(slotKey: string, over: Row = {}): Row {
         parameterFormat: 'NAMED',
         components: toMetaComponents({ ...variant.draft, name, language: 'en', category: slot.category } as never, 'h'),
         packSlot: slotKey,
-        packVersion: 1,
+        packVersion: slot.version ?? 1,
         packSource: 'collabo',
         libraryTemplateName: null,
         updatedAt: new Date(),
@@ -120,10 +120,10 @@ function harness(opts: {
         },
         message: { findFirst: jest.fn(async ({ where }: Row) => (opts.inbound && !where.id?.notIn?.includes('in1') ? { id: 'in1' } : null)) },
         automationEvent: {
-            findUnique: jest.fn(async () => opts.event ?? null),
+            findUnique: jest.fn(async () => opts.event ?? { payload: { raw: { checkoutId: "chk1" } } }),
             findMany: jest.fn(async ({ where }: Row) => where.id.in.map((id: string) => ({ messageId: id === 'evt_reply' ? 'in1' : null }))),
         },
-        checkout: { findUnique: jest.fn(async () => opts.checkout ?? null) },
+        checkout: { findFirst: jest.fn(async () => opts.checkout === null || opts.checkout?.completedAt ? null : { recoveryUrl: 'https://shop.example/123/checkouts/cart/recover?key=abc%2B123&x=2' }), findUnique: jest.fn(async () => opts.checkout ?? null) },
         $transaction: jest.fn(async (ops: unknown) => (Array.isArray(ops) ? Promise.all(ops) : undefined)),
     };
     const sent: Row[] = [];
@@ -247,6 +247,32 @@ describe('AutomationRunner — a template step that names a pack slot', () => {
         expect(h.steps[0]).toMatchObject({ status: 'SKIPPED', output: expect.objectContaining({ skipped: 'value_missing' }) });
     });
 
+    it.each(['cart_reminder_1', 'cart_reminder_2'])('sends only the live Shopify URL for %s', async (key) => {
+        const h = harness({
+            steps: [trigger('checkout_abandoned'), slotStep('s', key)],
+            templates: [collaboTemplate(key)],
+            run: { context: { vars: { 'checkout.url': 'https://collabo.store/c/legacy', 'checkout.cart_path': 'old-token', 'checkout.total': '₹500', 'checkout.items': 'Shirt' },
+                trigger: { eventType: 'crm.checkout.abandoned' }, depth: 0 } },
+            timeZone: zoneAt(12), order: null,
+        });
+        await h.runner.run('run1');
+        expect(h.sent[0].payload.previewText).toContain('https://shop.example/123/checkouts/cart/recover?key=abc%2B123&x=2');
+        expect(JSON.stringify(h.sent)).not.toMatch(/collabo\.store|old-token/);
+    });
+
+    it.each([['disconnected', 3, null], ['legacy approval', 1, {}]] as const)(
+        'does not send a broken recovery link for %s', async (_, packVersion, checkout) => {
+            const h = harness({
+                steps: [trigger('checkout_abandoned'), slotStep('s', 'cart_reminder_2')],
+                templates: [collaboTemplate('cart_reminder_2', { packVersion })],
+                run: { context: { vars: { 'checkout.cart_path': 'old-token' }, trigger: { eventType: 'crm.checkout.abandoned' }, depth: 0 } },
+                checkout, timeZone: zoneAt(12), order: null,
+            });
+            await h.runner.run('run1');
+            expect(h.sent).toHaveLength(0);
+        },
+    );
+
     it('offers the pack’s cart discount, valid for its days in the store’s time zone', async () => {
         const h = harness({
             steps: [trigger('checkout_abandoned'), slotStep('s', 'cart_reminder_3')],
@@ -265,10 +291,10 @@ describe('AutomationRunner — a template step that names a pack slot', () => {
                     { type: 'text', parameter_name: 'first_name', text: 'there' },
                     { type: 'text', parameter_name: 'discount', text: '10%' },
                     { type: 'text', parameter_name: 'expiry', text: expiry },
+                    { type: 'text', parameter_name: 'checkout_url', text: 'https://shop.example/123/checkouts/cart/recover?key=abc%2B123&x=2' },
                 ],
             },
             { type: 'button', sub_type: 'copy_code', index: 0, parameters: [{ type: 'coupon_code', coupon_code: 'SAVE10' }] },
-            { type: 'button', sub_type: 'url', index: '1', parameters: [{ type: 'text', text: 'chk1.sig' }] },
         ]);
     });
 });
@@ -310,7 +336,7 @@ describe('AutomationRunner — holding a send back', () => {
         h.run.resumeAt = new Date(Date.now() - 1000);
         await h.runner.resume('run1', 'timer');
         expect(h.sent).toHaveLength(1);
-        expect(h.sent[0].payload.name).toBe('collabo_cart_reminder_1_v1');
+        expect(h.sent[0].payload.name).toBe('collabo_cart_reminder_1_v3');
         expect(h.run.status).toBe('COMPLETED');
         expect(h.run.context.hold).toBeUndefined();
         expect(h.steps[0]).toMatchObject({ status: 'COMPLETED', messageId: 'msg1' });
@@ -386,7 +412,7 @@ describe('AutomationRunner — stop conditions', () => {
     it('carries on when nothing happened, and without stop conditions never looks', async () => {
         const quiet = harness({ steps: cartSteps({ orderPlaced: true, replied: true, optedOut: true }), templates: reminder, run: waiting(), order: null, event: { payload: { raw: { checkoutId: 'chk1' } } }, checkout: { completedAt: null } });
         await quiet.runner.resume('run1', 'timer');
-        expect(quiet.sent.map((s) => s.payload.name)).toEqual(['collabo_cart_reminder_2_v1']);
+        expect(quiet.sent.map((s) => s.payload.name)).toEqual(['collabo_cart_reminder_2_v3']);
         expect(quiet.run.skipReason).toBeUndefined();
 
         const plain = harness({ steps: cartSteps({}), templates: reminder, run: waiting(), order: null, inbound: true, laterOrder: true });
@@ -555,6 +581,6 @@ describe('AutomationRunner — stop conditions before the first send', () => {
     it('sends as usual when nothing has happened', async () => {
         const h = harness({ steps: cart({ orderPlaced: true, replied: true, optedOut: true }), templates: reminder, run: fresh, order: null, event: { payload: { raw: { checkoutId: 'chk1' } } }, checkout: { completedAt: null } });
         await h.runner.run('run1');
-        expect(h.sent.map((x) => x.payload.name)).toEqual(['collabo_cart_reminder_1_v1']);
+        expect(h.sent.map((x) => x.payload.name)).toEqual(['collabo_cart_reminder_1_v3']);
     });
 });

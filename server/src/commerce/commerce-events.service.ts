@@ -30,7 +30,7 @@ export class CommerceEventsService {
     private readonly logger = new Logger(CommerceEventsService.name);
     private readonly orderListeners: Array<(orderId: string, kinds: StoreEventKind[]) => Promise<StoreEventKind[] | void>> = [];
     private readonly paymentListeners: Array<(linkId: string) => Promise<void>> = [];
-    /** Signs {{order.track_path}} and {{checkout.cart_path}}, as the bill links are signed. */
+    /** Signs {{order.track_path}}, as the bill links are signed. */
     private readonly linkKey: Buffer;
 
     constructor(
@@ -231,8 +231,6 @@ export class CommerceEventsService {
                 orderId: null,
                 vars: {
                     ...checkoutVars({ recoveryUrl: checkout.recoveryUrl, total: checkout.total?.toString() ?? null, currency: checkout.currency, items, firstName: checkout.firstName }),
-                    // `<app>/c/` sends the shopper on to the checkout, wherever the store's domain is now.
-                    'checkout.cart_path': storeLinkToken(this.linkKey, 'cart', checkout.id),
                 },
                 // A run stops when this checkout is completed, or the shopper ordered since it went quiet (stopWhen.orderPlaced).
                 extra: { checkoutId: checkout.id, quietSince: checkout.updatedAt.toISOString() },

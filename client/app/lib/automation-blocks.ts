@@ -670,8 +670,7 @@ export const PLAYBOOKS: Playbook[] = [
     channels: ["whatsapp"],
     steps: (channel) => [
       t(channel, { event: "checkout_abandoned" }),
-      // A link button adds {{1}} to the store's address, so it gets the part of Shopify's link after it.
-      s("send_message", { kind: "template", templateValues: { "body.1": "{{first_name}}", "button.0": "{{checkout.url_path}}" }, options: [] }),
+      s("send_message", { kind: "template", templateValues: { "body.1": "{{first_name}}", "body.2": "{{checkout.url}}" }, options: [] }),
       s("add_tag", { tags: ["abandoned-checkout"] }),
     ],
   },

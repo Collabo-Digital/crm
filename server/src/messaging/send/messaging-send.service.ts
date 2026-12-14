@@ -23,6 +23,7 @@ export interface SendInput {
     conversationId: string;
     payload: OutboundPayload;
     origin: SendOrigin;
+    broadcastRecipient?: { id: string; attempt: number };
     actorUserId?: string | null;
     /** Our message row being quoted. */
     replyToMessageId?: string | null;
@@ -139,8 +140,8 @@ export class MessagingSendService {
                 where: { wabaId_name_language: { wabaId: channel.wabaId, name: input.payload.name, language: input.payload.language } },
                 select: { category: true },
             });
-            // Unknown here: an opted-out customer gets it only once its category is known.
-            const category = template?.category ?? (conversation.contact.optedOutAt ? 'MARKETING' : input.payload.category);
+            // Unknown categories cannot bypass the marketing gate.
+            const category = template?.category ?? 'MARKETING';
             input = { ...input, payload: { ...input.payload, category } };
         }
         const gate = checkSend({
@@ -148,7 +149,7 @@ export class MessagingSendService {
             payload: input.payload,
             origin: input.origin,
             channel: { status: channel.status, isEnabled: channel.isEnabled, sendsPaused: channel.sendsPaused, onBusinessApp: channel.onBusinessApp },
-            contact: { blockedAt: conversation.contact.blockedAt, optedOutAt: conversation.contact.optedOutAt },
+            contact: { blockedAt: conversation.contact.blockedAt, optedOutAt: conversation.contact.optedOutAt, optInAt: conversation.contact.optInAt },
             group: conversation.contact.isGroup ? { closed: groupClosed(conversation.contact.whatsappGroup?.status) } : null,
             window: replyWindow(conversation.platform, conversation.lastInboundAt),
         });
@@ -217,6 +218,19 @@ export class MessagingSendService {
                     },
                     select: { id: true },
                 });
+                if (input.broadcastRecipient) {
+                    // Link before enqueue. A fast provider response or Redis outage
+                    // must not leave a real send on a PENDING or retryable row.
+                    const linked = await tx.broadcastRecipient.updateMany({
+                        where: {
+                            id: input.broadcastRecipient.id, organizationId: input.organizationId,
+                            attempts: input.broadcastRecipient.attempt, contactId: conversation.contactId,
+                            status: 'PENDING', broadcast: { status: 'SENDING' },
+                        },
+                        data: { status: 'QUEUED', messageId: message.id, queuedAt: now },
+                    });
+                    if (!linked.count) throw new BadRequestException('The broadcast is no longer sending to this contact.');
+                }
                 if (input.payload.type !== 'reaction') {
                     await tx.conversation.update({
                         where: { id: conversation.id },

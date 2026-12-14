@@ -189,3 +189,23 @@ describe('PaymentLinksService webhook', () => {
         expect(updates).toHaveLength(0);
     });
 });
+
+describe('WhatsApp Pay order follow-up', () => {
+    it.each([
+        ['cancelled order', { cancelledAt: new Date() }, 0],
+        ['second capture', { earlier: link({ id: 'prior', status: 'PAID' }) }, 0],
+        ['unconfirmed order', { financialStatus: 'PENDING' }, 0],
+        ['successful application', { financialStatus: 'PAID' }, 1],
+        ['duplicate callback', { claim: 0 }, 0],
+    ] as const)('%s sends processing only for a confirmed order', async (_, opts, count) => {
+        const { service, events } = build(opts);
+        const applied = jest.fn().mockResolvedValue(undefined);
+        service.onApplied(applied);
+        await service.settle(link({ provider: 'WHATSAPP_PAY' }) as any, {
+            status: 'PAID', amountPaidPaise: 239800, currency: 'INR', paymentId: 'pay_1', method: 'upi', source: 'WhatsApp Pay',
+        });
+        await service.idle();
+        expect(applied).toHaveBeenCalledTimes(count);
+        expect(events.paymentReceived).toHaveBeenCalledTimes(count);
+    });
+});
