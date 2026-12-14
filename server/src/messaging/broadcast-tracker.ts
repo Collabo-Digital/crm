@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { BroadcastRecipientStatus as R, MessageKind, MessageStatus } from '@prisma/client';
+import { BroadcastRecipientStatus as R, MessageKind, MessageStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 /// A message from someone within this long of a broadcast counts as a reply to it.
@@ -23,12 +23,12 @@ const FROM: Partial<Record<MessageStatus, R[]>> = {
 export class BroadcastTracker {
     constructor(private readonly prisma: PrismaService) { }
 
-    async onStatus(messageId: string, messageStatus: MessageStatus, at: Date, error?: { code: string | null; message: string | null } | null) {
+    async onStatus(messageId: string, messageStatus: MessageStatus, at: Date, error?: { code: string | null; message: string | null } | null, db: Pick<Prisma.TransactionClient, 'broadcastRecipient'> = this.prisma) {
         // A recipient's statuses stop at read; a played voice note is one.
         const status = messageStatus === MessageStatus.PLAYED ? MessageStatus.READ : messageStatus;
         const from = FROM[status];
         if (!from) return;
-        await this.prisma.broadcastRecipient.updateMany({
+        await db.broadcastRecipient.updateMany({
             where: { messageId, status: { in: from } },
             data:
                 status === MessageStatus.SENT
@@ -41,10 +41,10 @@ export class BroadcastTracker {
         });
         // A message reported delivered or read was also sent, even if that webhook never came.
         if (status === MessageStatus.DELIVERED || status === MessageStatus.READ) {
-            await this.prisma.broadcastRecipient.updateMany({ where: { messageId, sentAt: null }, data: { sentAt: at } });
+            await db.broadcastRecipient.updateMany({ where: { messageId, sentAt: null }, data: { sentAt: at } });
         }
         if (status === MessageStatus.READ) {
-            await this.prisma.broadcastRecipient.updateMany({ where: { messageId, deliveredAt: null }, data: { deliveredAt: at } });
+            await db.broadcastRecipient.updateMany({ where: { messageId, deliveredAt: null }, data: { deliveredAt: at } });
         }
     }
 

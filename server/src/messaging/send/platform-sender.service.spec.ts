@@ -49,6 +49,8 @@ function build(message = row(), deps: { channel?: object; storage?: object; voic
             }),
             deleteMany: jest.fn(),
         },
+        messageTemplate: { findUnique: jest.fn().mockResolvedValue({ status: 'APPROVED', category: 'MARKETING' }) },
+        checkout: { findFirst: jest.fn() },
         channelContact: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     const metaGraph = { request: jest.fn() };
@@ -77,6 +79,34 @@ const handOverWrites = (writes: Array<{ op: string; args: any }>) =>
     writes.filter((w) => w.op === 'updateMany' && w.args.data.responsePayload !== undefined).map((w) => w.args.data.responsePayload);
 
 describe('PlatformSenderService.deliver', () => {
+    const promotion = { type: 'template', category: 'MARKETING', name: 'summer', language: 'en' };
+    it.each([{ optedOutAt: new Date(), optInAt: new Date(0) }, { optInAt: null }, { blockedAt: new Date(), optInAt: new Date() }])(
+        'does not dispatch when consent changed in the queue (%j)', async (state) => {
+            const { sender, metaGraph } = build(row({ body: { payload: promotion }, contact: { ...row().contact, ...state } }));
+            expect(await sender.deliver('m1', false)).toBe('failed');
+            expect(metaGraph.request).not.toHaveBeenCalled();
+        },
+    );
+
+    it('checks permission atomically when claiming the job', async () => {
+        const { sender, metaGraph, prisma } = build(row({ body: { payload: promotion }, contact: { ...row().contact, optInAt: new Date() } }));
+        prisma.message.updateMany.mockResolvedValueOnce({ count: 0 });
+        prisma.message.findUnique.mockResolvedValueOnce(row({ body: { payload: promotion }, contact: { ...row().contact, optInAt: new Date() } }))
+            .mockResolvedValueOnce(row({ contact: { ...row().contact, optedOutAt: new Date() } }));
+        expect(await sender.deliver('m1', false)).toBe('failed');
+        expect(prisma.message.updateMany.mock.calls[0][0].where.contact).toEqual({ blockedAt: null, optedOutAt: null, optInAt: { not: null } });
+        expect(metaGraph.request).not.toHaveBeenCalled();
+    });
+
+    it('drops a stale queued cart when Shopify is disconnected or checkout completed', async () => {
+        const recovery = { id: 'shopcart', url: 'https://shop.example/checkouts/a/recover?key=1' };
+        const { sender, metaGraph, prisma } = build(row({ body: { payload: { ...promotion, recovery, previewText: recovery.url } }, contact: { ...row().contact, optInAt: new Date() } }));
+        prisma.checkout.findFirst.mockResolvedValue(null);
+        expect(await sender.deliver('m1', false)).toBe('failed');
+        expect(prisma.checkout.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'shopcart', organizationId: 'org1', completedAt: null, channel: { platform: 'SHOPIFY', status: 'CONNECTED', isEnabled: true } });
+        expect(metaGraph.request).not.toHaveBeenCalled();
+    });
+
     it('marks the row handed over before the POST, then writes the wamid before the broadcast tracker', async () => {
         const { sender, metaGraph, writes } = build();
         metaGraph.request.mockResolvedValueOnce({ data: { messages: [{ id: 'wamid.1' }] } });
@@ -85,7 +115,7 @@ describe('PlatformSenderService.deliver', () => {
         expect(metaGraph.request).toHaveBeenCalledTimes(1);
         expect(metaGraph.request.mock.calls[0][0]).toMatchObject({ method: 'POST', path: '/PN1/messages', idempotent: false });
         expect(writes.map((w) => w.op)).toEqual(['updateMany', 'update', 'tracker']);
-        expect(writes[0].args.where).toEqual({ id: 'm1', status: MessageStatus.QUEUED, responsePayload: { equals: Prisma.AnyNull } });
+        expect(writes[0].args.where).toEqual({ id: 'm1', status: MessageStatus.QUEUED, contact: { blockedAt: null }, responsePayload: { equals: Prisma.AnyNull } });
         expect(writes[1].args.data).toMatchObject({ status: MessageStatus.SENT, externalId: 'wamid.1' });
     });
 

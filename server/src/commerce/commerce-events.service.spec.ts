@@ -87,7 +87,7 @@ describe('CommerceEventsService — the pack’s store events', () => {
         const raw = h.events[0].payload.raw;
         expect(raw.checkoutId).toBe('cm3checkout00000000000001');
         expect(raw.quietSince).toBe('2026-10-26T10:00:00.000Z');
-        expect(readStoreLinkToken(key, 'cart', raw.vars['checkout.cart_path'])).toBe('cm3checkout00000000000001');
+        expect(raw.vars['checkout.cart_path']).toBeUndefined();
         expect(raw.vars['checkout.url']).toBe('https://shop.example/7001/checkouts/ctok/recover?key=k');
     });
 });

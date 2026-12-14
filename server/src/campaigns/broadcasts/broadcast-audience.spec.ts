@@ -7,7 +7,7 @@ import { definitionWhere, parseDefinition } from '../segments/segment-rules';
 const member = (patch: Partial<AudienceMember> = {}): AudienceMember => ({
     blockedAt: null,
     optedOutAt: null,
-    optInAt: null,
+    optInAt: new Date(),
     waId: '919800000000',
     externalId: 'US.123',
     excluded: false,
@@ -28,7 +28,8 @@ describe('skipReason', () => {
         expect(skipReason(member({ optedOutAt: now }), { marketing: false, requireOptIn: false })).toBeNull();
     });
     it('honours a required opt-in, exclusions and frequency caps', () => {
-        expect(skipReason(member(), { marketing: true, requireOptIn: true })).toBe('no_opt_in');
+        expect(skipReason(member({ optInAt: null }), marketing)).toBe('no_opt_in');
+        expect(skipReason(member({ optInAt: null }), { marketing: true, requireOptIn: true })).toBe('no_opt_in');
         expect(skipReason(member({ optInAt: new Date() }), { marketing: true, requireOptIn: true })).toBeNull();
         expect(skipReason(member({ excluded: true }), marketing)).toBe('excluded');
         expect(skipReason(member({ alreadyReceived: true }), marketing)).toBe('already_received');
