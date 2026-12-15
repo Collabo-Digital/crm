@@ -30,6 +30,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
           <Link to="/product" className="underline-offset-2 hover:underline">Product</Link>
           <Link to="/pricing" className="underline-offset-2 hover:underline">Pricing</Link>
           <Link to="/activation" className="underline-offset-2 hover:underline">Service activation</Link>
+          <Link to="/shipping" className="underline-offset-2 hover:underline">Shipping and exchange</Link>
           <Link to="/refunds" className="underline-offset-2 hover:underline">Cancellation and refunds</Link>
           <Link to="/contact" className="underline-offset-2 hover:underline">Contact</Link>
           <Link to="/privacy" className="underline-offset-2 hover:underline">Privacy policy</Link>
