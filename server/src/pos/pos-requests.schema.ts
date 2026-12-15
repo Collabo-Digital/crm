@@ -125,6 +125,7 @@ const CustomerSchema = z
 
 export const SaleSchema = z
     .object({
+        quoteId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         clientSaleId: z.string({ error: 'Every sale needs a clientSaleId.' }).regex(UUID, 'clientSaleId must be a UUID.'),
         storeId: z.string().min(1).max(40).optional(),
         customer: CustomerSchema.optional(),
@@ -137,7 +138,7 @@ export const SaleSchema = z
     })
     .strict();
 
-export const CollectPaymentSchema = PaymentSchema.extend({ staffToken: z.string().max(2000).optional() }).strict();
+export const CollectPaymentSchema = PaymentSchema.extend({ clientPaymentId: z.string().regex(UUID).optional(), staffToken: z.string().max(2000).optional() }).strict();
 
 export const SendBillSchema = z
     .object({

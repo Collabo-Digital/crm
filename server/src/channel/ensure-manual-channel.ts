@@ -25,12 +25,28 @@ type Db = Pick<PrismaClient, 'channel'> | Prisma.TransactionClient;
 export async function ensureManualChannel(
     db: Db,
     orgId: string,
+    serializable = false,
 ): Promise<{ id: string }> {
     const existing = await db.channel.findFirst({
         where: { organizationId: orgId, platform: ChannelPlatform.MANUAL },
         select: { id: true },
     });
     if (existing) return existing;
+
+    // Never read from a PostgreSQL transaction after a unique violation.
+    // A concurrent invisible insert causes a serialization failure, which
+    // the outer sale retries from its first read with a fresh snapshot.
+    if (serializable) {
+        await db.channel.createMany({
+            data: [{ organizationId: orgId, platform: ChannelPlatform.MANUAL,
+                name: 'In-Store / Manual', status: ChannelStatus.CONNECTED, isEnabled: true }],
+            skipDuplicates: true,
+        });
+        return db.channel.findFirstOrThrow({
+            where: { organizationId: orgId, platform: ChannelPlatform.MANUAL },
+            select: { id: true },
+        });
+    }
 
     try {
         return await db.channel.create({

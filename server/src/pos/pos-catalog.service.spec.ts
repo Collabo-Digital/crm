@@ -30,6 +30,7 @@ function build(opts: { warehousing?: boolean; warehouses?: any[]; variants?: any
             .filter((w) => (where.kind === undefined || w.kind === where.kind) && (where.isActive === undefined || w.isActive === where.isActive) && (where.id === undefined || w.id === where.id))
             .sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
     const prisma: any = {
+        order: { findFirst: jest.fn().mockResolvedValue(null) },
         organizationSettings: { findUnique: jest.fn().mockResolvedValue({ posSettings: opts.posSettings ?? null }), upsert: jest.fn() },
         organization: { findUnique: jest.fn().mockResolvedValue({ name: 'Acme Pvt Ltd', gstEnabled: true, currency: 'INR' }) },
         warehouse: {

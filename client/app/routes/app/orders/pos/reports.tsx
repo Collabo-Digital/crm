@@ -241,7 +241,7 @@ function SalesReport({
             <Skeleton key={i} className="h-48 w-full rounded-xl" />
           ))}
         </div>
-      ) : data.totals.orders === 0 ? (
+      ) : data.totals.orders === 0 && data.totals.paid === 0 && !data.refunds ? (
         <div className="rounded-xl bg-card px-5 py-12 ring-1 ring-border">
           <EmptyState
             icon={Receipt}
@@ -251,6 +251,14 @@ function SalesReport({
         </div>
       ) : (
         <>
+          {!!data.pendingStock?.length && (
+            <div className="rounded-xl bg-warning-subtle p-4 text-body" role="status">
+              Shopify stock updates pending on {data.pendingStock.length} bills in this period.
+              {data.pendingStock.slice(0, 5).map((id, i) => (
+                <a key={id} className="ml-2 underline" href={"/orders/" + encodeURIComponent(id)}>Review bill {i + 1}</a>
+              ))}
+            </div>
+          )}
           <DailySales data={data.byDay} currency={currency} periodLabel={periodLabel} />
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <StoresCard report={data} money={money} />
@@ -370,7 +378,7 @@ function PaymentsCard({ report, money }: { report: PosReportSummary; money: Mone
   const { paid, balanceDue } = report.totals;
 
   return (
-    <SectionCard title="Payment methods" description="How the period's bills were paid.">
+    <SectionCard title="Payment methods" description="Gross collections during this period, including earlier bills. Refunds are separate.">
       <ReportRows
         rows={rows}
         rowKey={(r) => r.method}
@@ -388,7 +396,7 @@ function PaymentsCard({ report, money }: { report: PosReportSummary; money: Mone
         })}
       />
       <p className="border-t px-5 py-3 text-caption text-muted-foreground">
-        {money(paid)} taken in all.
+        {money(paid)} collected. {money(report.refunds ?? 0)} recorded in refunds. Net {money(report.netCollections ?? paid)}.
         {balanceDue > 0 &&
           ` ${money(balanceDue)} is still to collect on ${report.partPaid.orders} ${report.partPaid.orders === 1 ? "bill" : "bills"}.`}
       </p>

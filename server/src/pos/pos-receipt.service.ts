@@ -163,7 +163,10 @@ export class PosReceiptService {
         const roundOff = readPosMeta(order.metadata)?.roundOff ?? 0;
         const payable = round2(total + roundOff);
         const paid = sum(order.payments.map((p) => num(p.amount)));
-        const balanceDue = Math.max(0, round2(payable - paid));
+        const closed = order.financialStatus === 'REFUNDED' ? 'Refunded'
+            : order.cancelledAt || order.financialStatus === 'VOIDED' ? 'Cancelled'
+            : order.financialStatus === 'PARTIALLY_REFUNDED' ? 'Partially refunded' : null;
+        const balanceDue = closed || order.financialStatus === 'PAID' ? 0 : Math.max(0, round2(payable - paid));
         const posMeta = readPosMeta(order.metadata);
         const gstin = invoice?.sellerGstin ?? (org?.gstEnabled ? (defaultGstin?.gstin ?? null) : null);
         const legalName = invoice?.sellerLegalName ?? (org?.gstEnabled ? (defaultGstin?.legalName ?? null) : null);
@@ -203,9 +206,11 @@ export class PosReceiptService {
                     subtitle: snapshot?.composition ? COMPOSITION_LINE : null,
                 }
                 : { title: 'BILL' as const, subtitle: null },
+            pricesIncludeTax: order.taxesIncluded ?? true,
             order: {
                 id: order.id,
                 name: order.name,
+                ...(closed ? { closed, financialStatus: order.financialStatus } : {}),
                 createdAt: order.createdAt.toISOString(),
                 staffName: order.posStaff?.name ?? null,
                 storeName: order.dispatchWarehouse?.name ?? (posMeta?.storeId === 'default' ? storeName : null),
@@ -250,7 +255,7 @@ export class PosReceiptService {
             paid,
             balanceDue,
             returnPolicy: returnsOf(design),
-            qr: design.receiptQr === 'off' ? null : (upi ?? ebill),
+            qr: closed || design.receiptQr === 'off' ? null : (upi ?? ebill),
             printedBefore: printedAt(order.metadata) !== null,
         };
     }

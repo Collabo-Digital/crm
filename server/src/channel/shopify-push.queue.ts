@@ -64,6 +64,7 @@ export type ShopifyPushJobData =
        * would overwrite any change Shopify made since.
        */
       warehouseId?: string;
+      posOrderId?: string;
     })
   | (PushJobBase & {
       /**
@@ -162,6 +163,7 @@ export async function addAvailabilityPush(
   variantIds: string[],
   priority: number,
   warehouseId?: string,
+  posOrderId?: string,
 ): Promise<string> {
   const ids = [...new Set(variantIds)];
   const data: ShopifyPushJobData = {
@@ -170,14 +172,15 @@ export async function addAvailabilityPush(
     variantIds: ids,
     priority,
     ...(warehouseId ? { warehouseId } : {}),
+    ...(posOrderId ? { posOrderId } : {}),
   };
-  const jobId = pushJobId.availability(orgId, ids, warehouseId);
+  const jobId = posOrderId ? 'pos-stock-' + posOrderId : pushJobId.availability(orgId, ids, warehouseId);
   const outcome = await addDedupedPushJob(queue, 'push-availability', data, {
     ...PUSH_JOB_OPTS,
     jobId,
     priority,
   });
-  if (outcome !== 'active') return outcome;
+  if (posOrderId || outcome !== 'active') return outcome;
   return addDedupedPushJob(queue, 'push-availability', data, {
     ...PUSH_JOB_OPTS,
     jobId: `${jobId}-next`,

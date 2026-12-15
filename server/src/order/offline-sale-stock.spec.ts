@@ -492,7 +492,7 @@ describe('createOfflineOrder — a sale from a chosen location', () => {
 
     expect(availabilityPushes(shopifyPushQueue)).toHaveLength(0);
     // …and the order push, if it ever runs, must not decrement it either.
-    expect(tx.order.create.mock.calls[0][0].data.metadata.shopifyStockPushed).toBe(true);
+    expect(tx.order.create.mock.calls[0][0].data.metadata.shopifyStockLocationManaged).toBe(true);
   });
 
   it('pushes the linked location’s own figure once, even when the order goes to Shopify too', async () => {
@@ -509,7 +509,7 @@ describe('createOfflineOrder — a sale from a chosen location', () => {
     expect(pushes[0][1]).toEqual(
       expect.objectContaining({ variantIds: [VARIANT], warehouseId: 'wh_store' }),
     );
-    expect(tx.order.create.mock.calls[0][0].data.metadata.shopifyStockPushed).toBe(true);
+    expect(tx.order.create.mock.calls[0][0].data.metadata.shopifyStockLocationManaged).toBe(true);
   });
 
   // The default location need not be the one linked to Shopify's primary,
@@ -518,14 +518,14 @@ describe('createOfflineOrder — a sale from a chosen location', () => {
     const linked = build({ warehousing: true, warehouseId: 'wh_default', defaultShopifyLocationId: '111', autoSyncToShopify: true });
     await linked.service.createOfflineOrder(ORG, USER, dto());
     expect(availabilityPushes(linked.shopifyPushQueue).map((c) => c[1].warehouseId)).toEqual(['wh_default']);
-    expect(linked.tx.order.create.mock.calls[0][0].data.metadata.shopifyStockPushed).toBe(true);
+    expect(linked.tx.order.create.mock.calls[0][0].data.metadata.shopifyStockLocationManaged).toBe(true);
     // Still not stamped as the dispatch location: that stays the operator's assertion.
     expect(linked.tx.order.create.mock.calls[0][0].data.dispatchWarehouseId).toBeNull();
 
     const unlinked = build({ warehousing: true, warehouseId: 'wh_default' });
     await unlinked.service.createOfflineOrder(ORG, USER, dto());
     expect(availabilityPushes(unlinked.shopifyPushQueue)).toHaveLength(0);
-    expect(unlinked.tx.order.create.mock.calls[0][0].data.metadata.shopifyStockPushed).toBe(true);
+    expect(unlinked.tx.order.create.mock.calls[0][0].data.metadata.shopifyStockLocationManaged).toBe(true);
   });
 
   it('checks the stock at that location, not the workspace total', async () => {

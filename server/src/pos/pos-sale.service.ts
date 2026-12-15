@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ChannelPlatform, InvoiceStatus, OrderFinancialStatus, PosStaff, Prisma, ProductStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -36,6 +37,7 @@ import {
 export type PosSaleResult = {
     orderId: string;
     orderName: string;
+    stockPending?: boolean;
     total: number;
     payable: number;
     roundOff: number;
@@ -63,6 +65,14 @@ const buyerSelect = {
     defaultAddress: true,
 } satisfies Prisma.CustomerSelect;
 type Buyer = Prisma.CustomerGetPayload<{ select: typeof buyerSelect }>;
+
+type Quote = { total: number; tax: number; pricesIncludeTax: boolean; payable: number; roundOff: number; quoteId: string };
+
+// Escape before numbering, payment, stock or invoice writes. Any provisional
+// customer created while resolving place of supply is rolled back too.
+class QuoteReady extends Error {
+    constructor(readonly quote: Quote) { super('Quote calculated'); }
+}
 
 /** Thrown inside the sale's transaction when a retry of the same bill finds the first one saved. */
 class SaleAlreadySaved extends Error {
@@ -98,11 +108,31 @@ export class PosSaleService {
         private readonly graphql: ShopifyGraphqlClient,
     ) { }
 
-    async createSale(orgId: string, userId: string, input: SaleInput): Promise<PosSaleResult> {
+    async quote(orgId: string, userId: string, input: SaleInput): Promise<Quote> {
+        try {
+            await this.processSale(orgId, userId, { ...input, payments: [] }, true);
+        } catch (err) {
+            if (err instanceof QuoteReady) return err.quote;
+            throw err;
+        }
+        throw new BadRequestException('Could not calculate the bill.');
+    }
+
+    createSale(orgId: string, userId: string, input: SaleInput) {
+        return this.processSale(orgId, userId, input, false);
+    }
+
+    private async processSale(orgId: string, userId: string, input: SaleInput, preview: boolean): Promise<PosSaleResult> {
         // The same bill sent again (a retry after a dropped connection) is the bill already made.
-        const saved = await this.findSale(orgId, input.clientSaleId);
+        const fingerprint = createHash('sha256').update(JSON.stringify([
+            input.storeId, input.customer, input.lines, input.cartDiscount, input.payments, input.note,
+        ])).digest('hex');
+        const saved = await this.findSale(orgId, input.clientSaleId, preview ? undefined : fingerprint);
+        if (saved && preview) throw new BadRequestException('This bill was already saved. Check Orders before taking another payment.');
         if (saved) return this.result(orgId, saved);
 
+        const refs = input.payments.flatMap(p => p.method === 'UPI' && p.reference?.trim() ? [p.reference.trim().toUpperCase()] : []);
+        if (new Set(refs).size !== refs.length) throw new BadRequestException('Duplicate UPI reference on this bill.');
         const settings = await this.catalog.settings(orgId);
         const staff = await this.staffFor(orgId, userId, input.staffToken, settings.requireStaffPin);
         const customer = identifiedCustomer(input.customer);
@@ -117,7 +147,7 @@ export class PosSaleService {
         const store = await this.catalog.resolveStore(orgId, input.storeId);
         const lines = await this.priceLines(orgId, input);
         const buyer = customer ? await this.findBuyer(orgId, customer, phone) : null;
-        const approval = await this.checkApprovals(orgId, userId, settings, lines, input.approvalToken);
+        const approval = preview ? null : await this.checkApprovals(orgId, userId, settings, lines, input.approvalToken);
 
         // GST rule 46: a bill of the store's limit or more names the buyer and their address.
         const address = customer?.address ? billingAddress(customer.address) : null;
@@ -146,28 +176,37 @@ export class PosSaleService {
                 walkIn: !customer,
                 customTitles: lines.items.map((l) => l.customTitle),
                 pos: { staffId: staff?.id ?? null },
-                settle: (grandTotal) => {
+                posClientSaleId: input.clientSaleId,
+                settle: (grandTotal, tax, pricesIncludeTax, pricedLines) => {
                     const { payable, roundOff } = payableFor(grandTotal, settings.roundOff);
                     const limit = settings.customerRequiredAbove;
                     overLimit = limit !== null && payable >= limit - 0.005;
                     if (overLimit && !(named && (address || savedAddress))) {
                         throw new BadRequestException(`GST rules need the buyer's name and address on bills of ${wholeRupees(limit!)} or more.`);
                     }
+                    const quoteId = createHash('sha256').update(JSON.stringify([
+                        orgId, store.id, input.clientSaleId, input.customer, pricedLines, pricesIncludeTax, tax, grandTotal, payable,
+                    ])).digest('hex');
+                    if (preview) throw new QuoteReady({ total: grandTotal, payable, tax, pricesIncludeTax, roundOff, quoteId });
+                    if (input.quoteId && input.quoteId !== quoteId) {
+                        throw new BadRequestException('The price or tax changed. Close payment, review the new amount and check any money already received.');
+                    }
                     const settled = settlePayments(input.payments, payable);
                     change = settled.change;
-                    const pos: PosOrderMeta = { storeId: store.id, roundOff, clientSaleId: input.clientSaleId };
+                    const pos: PosOrderMeta = { storeId: store.id, roundOff, fingerprint, clientSaleId: input.clientSaleId };
                     return {
                         financialStatus: paymentStatus(settled.paid, payable),
                         metadata: { paymentMethod: mainPaymentMethod(input.payments), pos },
                     };
                 },
                 inTransaction: async (tx, order) => {
-                    // Two copies of one bill racing: the Serializable transaction
-                    // makes one of them see the other here, or fail and retry into it.
+                    // Check legacy bills written without the new unique key
+                    // while old and new API instances overlap during rollout.
                     const twin = await tx.order.findFirst({
-                        where: { organizationId: orgId, posSale: true, id: { not: order.id }, metadata: { path: ['pos', 'clientSaleId'], equals: input.clientSaleId } },
-                        select: { id: true },
+                        where: { organizationId: orgId, posSale: true, posClientSaleId: null, id: { not: order.id }, metadata: { path: ['pos', 'clientSaleId'], equals: input.clientSaleId } },
+                        select: { id: true, metadata: true },
                     });
+                    if (twin) this.verifyRetry(twin.metadata, fingerprint);
                     if (twin) throw new SaleAlreadySaved(twin.id);
                     if (buyer && customer) await fillBuyer(tx, orgId, buyer.id, customer, phone);
                     // On the bill only, put there after the place of supply is settled: goods
@@ -218,6 +257,12 @@ export class PosSaleService {
         } catch (err) {
             if (approval) await this.staff.releaseApproval(approval);
             if (err instanceof SaleAlreadySaved) return this.result(orgId, err.orderId);
+            // Another till can win the unique key, or take the last unit on
+            // an earlier attempt. Re-read only after the transaction ends.
+            if (!preview) {
+                const committed = await this.findSale(orgId, input.clientSaleId, fingerprint);
+                if (committed) return this.result(orgId, committed);
+            }
             throw err;
         }
 
@@ -249,10 +294,28 @@ export class PosSaleService {
             await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId} AND "organization_id" = ${orgId} FOR UPDATE`;
             const order = await tx.order.findFirst({
                 where: { id: orderId, organizationId: orgId, deletedAt: null, posSale: true },
-                include: { payments: { select: { amount: true } } },
+                include: { payments: { select: { amount: true, method: true, reference: true, clientPaymentId: true, tendered: true } } },
             });
             if (!order) throw new NotFoundException('That bill was not found.');
             if (order.cancelledAt) throw new BadRequestException("This bill was cancelled, so it can't take a payment.");
+            const ref = input.reference?.trim().toUpperCase() || null;
+            const tendered = input.method === 'CASH' ? input.tendered ?? null : null;
+            const duplicate = order.payments.find(p =>
+                (input.clientPaymentId && p.clientPaymentId === input.clientPaymentId) ||
+                (input.method === 'UPI' && ref && p.method === 'UPI' && p.reference?.trim().toUpperCase() === ref));
+            if (duplicate) {
+                if (Number(duplicate.amount) !== input.amount || duplicate.method !== input.method ||
+                    (duplicate.reference?.trim().toUpperCase() || null) !== ref ||
+                    (duplicate.tendered == null ? null : Number(duplicate.tendered)) !== tendered) {
+                    throw new BadRequestException('Payment already recorded with different details. Check the receipt.');
+                }
+                change = round2((tendered ?? input.amount) - input.amount);
+                return;
+            }
+            if (order.financialStatus === 'PAID') throw new BadRequestException('This bill is already paid in full.');
+            if (['REFUNDED', 'PARTIALLY_REFUNDED', 'VOIDED'].includes(order.financialStatus)) {
+                throw new BadRequestException('A refunded or voided bill cannot take payments.');
+            }
             const payable = round2(Number(order.totalPrice) + (readPosMeta(order.metadata)?.roundOff ?? 0));
             const paidBefore = round2(order.payments.reduce((sum, p) => sum + Number(p.amount), 0));
             const balance = round2(payable - paidBefore);
@@ -267,7 +330,8 @@ export class PosSaleService {
                     orderId,
                     method: input.method,
                     amount: input.amount,
-                    tendered: input.method === 'CASH' && input.tendered != null ? input.tendered : null,
+                    tendered,
+                    clientPaymentId: input.clientPaymentId,
                     reference: input.reference || null,
                     posStaffId: staff?.id ?? null,
                     receivedById: userId,
@@ -277,7 +341,7 @@ export class PosSaleService {
             if (status !== order.financialStatus) {
                 await tx.order.update({ where: { id: orderId }, data: { financialStatus: status } });
             }
-            becamePaid = status === OrderFinancialStatus.PAID && order.financialStatus !== OrderFinancialStatus.PAID;
+            becamePaid = status === OrderFinancialStatus.PAID;
             await tx.orderTimelineEvent.create({
                 data: {
                     orderId,
@@ -296,6 +360,16 @@ export class PosSaleService {
             await this.markPaidOnShopify(orgId, orderId);
         }
         return this.result(orgId, orderId, change);
+    }
+
+    async recall(orgId: string, orderId: string) {
+        const open = await this.prisma.order.findFirst({
+            where: { id: orderId, organizationId: orgId, posSale: true, deletedAt: null, cancelledAt: null,
+                financialStatus: { in: ['PENDING', 'PARTIALLY_PAID'] } },
+            select: { id: true },
+        });
+        if (!open) throw new NotFoundException('That POS bill has no open balance.');
+        return this.result(orgId, orderId);
     }
 
     async result(orgId: string, orderId: string, change?: number): Promise<PosSaleResult> {
@@ -327,11 +401,13 @@ export class PosSaleService {
         return {
             orderId: order.id,
             orderName: order.name,
+            ...((order.metadata as Prisma.JsonObject | null)?.posStockPending ? { stockPending: true } : {}),
             total,
             payable,
             roundOff,
             paid,
-            balanceDue: Math.max(0, round2(payable - paid)),
+            balanceDue: order.cancelledAt || ['PAID', 'REFUNDED', 'PARTIALLY_REFUNDED', 'VOIDED'].includes(stored)
+                ? 0 : Math.max(0, round2(payable - paid)),
             change: change ?? cashChange,
             financialStatus:
                 stored === OrderFinancialStatus.PAID || stored === OrderFinancialStatus.PARTIALLY_PAID || stored === OrderFinancialStatus.PENDING
@@ -345,11 +421,22 @@ export class PosSaleService {
         };
     }
 
-    private async findSale(orgId: string, clientSaleId: string): Promise<string | null> {
+    private verifyRetry(metadata: Prisma.JsonValue, fingerprint: string) {
+        const saved = readPosMeta(metadata)?.fingerprint;
+        if (saved && saved !== fingerprint) {
+            throw new BadRequestException('This bill was already saved with different details. Check the original bill before starting a new sale.');
+        }
+    }
+
+    private async findSale(orgId: string, clientSaleId: string, fingerprint?: string): Promise<string | null> {
         const order = await this.prisma.order.findFirst({
-            where: { organizationId: orgId, posSale: true, metadata: { path: ['pos', 'clientSaleId'], equals: clientSaleId } },
-            select: { id: true },
+            where: { organizationId: orgId, posSale: true, OR: [
+                { posClientSaleId: clientSaleId },
+                { posClientSaleId: null, metadata: { path: ['pos', 'clientSaleId'], equals: clientSaleId } },
+            ] },
+            select: { id: true, metadata: true },
         });
+        if (order && fingerprint) this.verifyRetry(order.metadata, fingerprint);
         return order?.id ?? null;
     }
 
@@ -437,11 +524,12 @@ export class PosSaleService {
         orgId: string,
         userId: string,
         settings: PosSettings,
-        lines: { items: Array<{ overridden: boolean }>; gross: number; totalDiscount: number },
+        lines: { items: Array<{ overridden: boolean; quantity: number; unitPrice: number }>; discounts: number[]; gross: number; totalDiscount: number },
         token: string | undefined,
     ): Promise<PosTokenClaims | null> {
         const needs: PosApprovalReason[] = [];
-        if (discountNeedsApproval(settings.discountApprovalPercent, lines.totalDiscount, lines.gross)) needs.push('discount');
+        if (discountNeedsApproval(settings.discountApprovalPercent, lines.totalDiscount, lines.gross) ||
+            lines.items.some((line, i) => discountNeedsApproval(settings.discountApprovalPercent, lines.discounts[i], round2(line.unitPrice * line.quantity)))) needs.push('discount');
         if (settings.priceOverrideNeedsApproval && lines.items.some((l) => l.overridden)) needs.push('price_override');
         if (!needs.length) return null;
 

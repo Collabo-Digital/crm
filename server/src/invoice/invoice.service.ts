@@ -767,7 +767,13 @@ export class InvoiceService {
     );
 
     for (const [index, item] of order.lineItems.entries()) {
-      const gstRate = lineGstRates[index];
+      // A POS invoice, including one issued when a balance is collected later,
+      // must use the tax heads actually charged at the till.
+      const heads = item.channelTaxLines;
+      const captured = order.posSale && Array.isArray(heads)
+        ? heads.reduce<number>((sum, h) => sum + (h && typeof h === 'object' && !Array.isArray(h) && typeof h.rate === 'number' ? h.rate : 0), 0)
+        : 0;
+      const gstRate = captured > 0 && !isExportSupply ? this.calculator.round2(captured * 100) : lineGstRates[index];
       // Resolved above, before the rates — see the note there.
       const { hsnCode, unitOfMeasure, supplyType } = lineClassifications[index];
 
@@ -1913,7 +1919,7 @@ export class InvoiceService {
     );
   }
 
-  private async createCreditNoteTx(
+  async createCreditNoteTx(
     tx: Prisma.TransactionClient,
     orgId: string,
     invoiceId: string,

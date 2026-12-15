@@ -19,8 +19,11 @@ import {
   StockBucket,
 } from '@prisma/client';
 import { resolvePlaceOfSupply } from '../gst/place-of-supply.util';
+import { Cron } from '@nestjs/schedule';
+import { posApparelRate } from '../gst/pos-apparel-rate';
 import { catalogPricesIncludeTax } from '../gst/catalog-prices-include-tax.util';
 import { compositionInterStateError, isCompositionSeller } from '../gst/composition.util';
+import { readPosMeta } from '../pos/pos-order-meta';
 import { ensureManualChannel } from '../channel/ensure-manual-channel';
 import { singleDistinct } from '../channel/single-distinct.util';
 import {
@@ -210,11 +213,12 @@ export interface CounterSaleOptions {
   customTitles?: Array<string | null>;
   /** Stamps `Order.posSale` and the staff member who billed it. */
   pos?: { staffId: string | null };
+  posClientSaleId?: string;
   /**
    * Called once the sale is priced, inside its transaction: the order's
    * payment status and metadata to add. May throw to refuse the sale.
    */
-  settle?: (grandTotal: number) => {
+  settle?: (grandTotal: number, tax: number, pricesIncludeTax: boolean, lines: unknown) => {
     financialStatus: OrderFinancialStatus;
     metadata: Record<string, unknown>;
   };
@@ -1278,7 +1282,7 @@ export class OrderService {
   // Creates a manual order from a merchant's physical counter sale:
   // resolves/creates customer, validates and decrements stock, snapshots
   // line items, computes GST, and (when configured) generates the invoice
-  // — all in a single Serializable transaction so a partial failure rolls
+  // — all in a single database transaction so a partial failure rolls
   // back cleanly.
   async createOfflineOrder(
     orgId: string,
@@ -1295,7 +1299,7 @@ export class OrderService {
       );
     }
 
-    // Read here rather than in the Serializable transaction below, which has
+    // Read here rather than in the sale transaction below, which has
     // no reason to hold read locks across the org's Shopify orders.
     const orgPricesIncludeTax =
       dto.pricesIncludeTax === undefined &&
@@ -1309,7 +1313,7 @@ export class OrderService {
         const soldVariantIds: string[] = [];
 
         // 1. Resolve or lazy-create the org's MANUAL channel.
-        const channel = await ensureManualChannel(tx, orgId);
+        const channel = await ensureManualChannel(tx, orgId, true);
 
         // 2. Resolve customer (existing by id/email/phone, else create).
         const customer = options?.walkIn
@@ -1619,7 +1623,7 @@ export class OrderService {
         // transaction. This was one `resolveLineGstRate` call per line, each
         // issuing up to four queries on `this.prisma` rather than `tx` — so it
         // took a SECOND pooled connection per line while this transaction held
-        // the first, and read the rates outside the Serializable snapshot that
+        // the first, and read the rates outside the transaction snapshot that
         // prices the order.
         const lineGstRates = sellerGstin
           ? await this.taxResolver.resolveLineGstRates(
@@ -1643,7 +1647,7 @@ export class OrderService {
 
         // Catalogue prices restated in the order's currency, once per line.
         // Resolved before the loop because it may hit the FX provider and the
-        // loop body runs inside the Serializable transaction that prices the
+        // loop body runs inside the sale transaction that prices the
         // order — see `catalogueUnitPrice`.
         const catalogueUnitPrices = await this.catalogueUnitPrices(
           orgId,
@@ -1673,7 +1677,9 @@ export class OrderService {
 
           // Resolved above, in one batch. Still honours ProductVariant.taxable,
           // which no tax path read before this remediation.
-          const gstRate = lineGstRates[lineIndex];
+          const gstRate = options?.pos
+            ? posApparelRate(lineGstRates[lineIndex], v.hsnCode || v.product.hsnCode, lineGross - discount, li.quantity, pricesIncludeTax)
+            : lineGstRates[lineIndex];
 
           const input = { unitPrice, quantity: li.quantity, discount, gstRate };
           const calc = pricesIncludeTax
@@ -1716,7 +1722,16 @@ export class OrderService {
         subtotal = round(subtotal);
         totalTax = round(totalTax);
         const grandTotal = pricesIncludeTax ? subtotal : round(subtotal + totalTax);
-        const settled = options?.settle?.(grandTotal);
+        const settled = options?.settle?.(grandTotal, totalTax, pricesIncludeTax, lineItemsToCreate);
+        // Capture both sides of each stock move before the order commits.
+        // Shopify can reject a stale write if an online sale won the race.
+        const moves = options?.pos && stockLocation?.shopifyLocationId && availableAtLocation
+          ? dto.lineItems.flatMap((li, index) => {
+            const v = variantById.get(li.productVariantId)!;
+            if (customTitleAt(index) || (!trackGlobally && v.trackQuantity === false)) return [];
+            const before = availableAtLocation.get(v.id) ?? 0;
+            return [{ variantId: v.id, before, after: before - li.quantity }];
+          }) : [];
 
         // 6. Generate the next sequential orderNumber for the MANUAL channel.
         //    Scoped to this channel so offline sales run their own sequence
@@ -1789,7 +1804,7 @@ export class OrderService {
             placeOfSupplyCode: sellerGstin ? placeOfSupplyCode : null,
             gstType: sellerGstin ? resolvedGstType : null,
             dispatchWarehouseId,
-            ...(options?.pos ? { posSale: true, posStaffId: options.pos.staffId } : {}),
+            ...(options?.pos ? { posSale: true, posStaffId: options.pos.staffId, posClientSaleId: options.posClientSaleId } : {}),
             // Whether the unit prices contain the tax on the lines, in the
             // sense of Shopify's `taxes_included`, so the push and the eventual
             // rebadge agree on every total. The invoice reads it back.
@@ -1804,7 +1819,10 @@ export class OrderService {
               // (or not at all), so the order must never decrement Shopify's.
               // Written with the order, not after it, so a push queued the
               // moment the sale commits already sees it.
-              ...(stockLocation ? { shopifyStockPushed: true } : {}),
+              ...(stockLocation ? { shopifyStockLocationManaged: true } : {}),
+              ...(stockLocation && moves.length ? { posStockPending: {
+                warehouseId: stockLocation.id, shopifyLocationId: stockLocation.shopifyLocationId, moves,
+              } } : {}),
               ...settled?.metadata,
             } as Prisma.InputJsonObject,
             externalCreatedAt: now,
@@ -1938,7 +1956,7 @@ export class OrderService {
 
         // 11. Generate invoice inline (soft-fail if GST isn't configured).
         let invoice: Awaited<
-          ReturnType<typeof this.invoiceService.createForOrderTx>
+          ReturnType<InvoiceService['createForOrderTx']>
         > | null = null;
         let invoiceError: string | null = null;
 
@@ -2005,10 +2023,16 @@ export class OrderService {
           });
         }
 
-        return { order, invoice, invoiceError, soldVariantIds, stockLocation };
+        return { order, invoice, invoiceError, soldVariantIds, stockLocation, pendingStock: moves.length > 0 };
       },
       {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        // POS already serializes the affected stock rows, with unique keys
+        // for the bill, manual channel, order and invoice numbers. Snapshot
+        // isolation retains write-conflict detection without predicate lock
+        // conflicts between scans of unrelated stores during first sales.
+        isolationLevel: options?.pos && options.posClientSaleId
+          ? Prisma.TransactionIsolationLevel.RepeatableRead
+          : Prisma.TransactionIsolationLevel.Serializable,
         timeout: 15000,
       },
     );
@@ -2019,6 +2043,7 @@ export class OrderService {
     // decrement — is allocated inside the transaction and only persists on
     // commit, so a rolled-back attempt consumes nothing.
     const result = await retryOnNumberingConflict(runSale, {
+      ...(options?.pos ? { maxAttempts: 12 } : {}),
       isRetriableUniqueViolation: (e) =>
         uniqueViolationTargets(e, 'orderNumber') ||
         uniqueViolationTargets(e, 'invoiceNumber'),
@@ -2081,7 +2106,7 @@ export class OrderService {
     //
     // A workspace with stock locations is the exception both ways: its sale
     // left one location (the chosen one, else the default), its order never
-    // decrements Shopify (`shopifyStockPushed`, written with the order), and
+    // decrements Shopify (location-managed stock), and
     // so a location linked to Shopify has its own new figure pushed — that
     // location only — while one that is not linked pushes nothing at all.
     // Letting the order decrement instead would take the units off the
@@ -2098,6 +2123,7 @@ export class OrderService {
             result.soldVariantIds,
             Priority.NORMAL,
             result.stockLocation.id,
+            result.pendingStock ? result.order.id : undefined,
           );
         } catch (err) {
           this.logger.warn(
@@ -2604,6 +2630,36 @@ export class OrderService {
       }
       const updated = await tx.order.findUniqueOrThrow({ where: { id } });
 
+      // A locally refunded POS cancellation reverses the bill in full.
+      // Only cash actually received is recorded as returned. External refunds
+      // remain with Shopify. Keep the document, ledger and restock atomic.
+      let creditNoteId: string | null = null;
+      let returnedAmount: string | null = null;
+      if (updated.posSale && !isShopify && dto.refund) {
+        const issued = await tx.invoice.findFirst({
+          where: { orderId: id, organizationId: orgId, status: InvoiceStatus.ISSUED },
+          select: { id: true },
+        });
+        if (issued) {
+          const note = await this.invoiceService.createCreditNoteTx(tx, orgId, issued.id, {
+            reason: 'POS return · ' + dto.reason,
+          });
+          creditNoteId = note.id;
+        }
+        const received = await tx.orderPayment.aggregate({
+          where: { organizationId: orgId, orderId: id }, _sum: { amount: true },
+        });
+        const amount = received._sum.amount;
+        if (amount?.gt(0)) {
+          returnedAmount = amount.toFixed(2);
+          await tx.orderRefund.create({ data: {
+            orderId: id, externalId: 'pos-cancel-' + id, amount, currency: updated.currency,
+            reason: dto.reason, processedAt: updated.cancelledAt,
+            note: 'Refund marked by staff. Verify the return of funds separately.',
+          } });
+        }
+      }
+
       // Local restock for MANUAL channel orders. Shopify orders are restocked
       // server-side by the orderCancel mutation we already sent — adjusting
       // inventory locally would double-count once the next pull-sync lands.
@@ -2701,6 +2757,7 @@ export class OrderService {
           message: `Order cancelled (${dto.reason})${dto.staffNote ? `: ${dto.staffNote}` : ''}`,
           metadata: {
             reason: dto.reason,
+            ...(updated.posSale ? { creditNoteId, returnedAmount } : {}),
             refund: dto.refund ?? false,
             restock: dto.restock ?? true,
             notifyCustomer: dto.notifyCustomer ?? true,
@@ -2837,6 +2894,25 @@ export class OrderService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (order.posSale) {
+        await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${id} AND "organization_id" = ${orgId} FOR UPDATE`;
+        const bill = await tx.order.findFirstOrThrow({
+          where: { id, organizationId: orgId, posSale: true, deletedAt: null },
+          include: { payments: { select: { amount: true } } },
+        });
+        if (bill.cancelledAt || !['PARTIALLY_PAID', 'PENDING'].includes(bill.financialStatus)) {
+          throw new BadRequestException('This POS bill is already paid or closed.');
+        }
+        const remaining = bill.totalPrice.plus(readPosMeta(bill.metadata)?.roundOff ?? 0)
+          .minus(bill.payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)));
+        if (remaining.lt(0)) throw new BadRequestException('Review the payment ledger before closing this bill.');
+        if (remaining.gt(0)) {
+          await tx.orderPayment.create({ data: {
+            organizationId: orgId, orderId: id, receivedById: userId, method: 'OTHER', amount: remaining,
+          } });
+          message += ' · POS balance recorded as Other ₹' + remaining.toFixed(2);
+        }
+      }
       const row = await tx.order.update({
         where: { id },
         data: { financialStatus: OrderFinancialStatus.PAID },
@@ -4816,6 +4892,36 @@ export class OrderService {
           ),
         },
       });
+    }
+  }
+
+  /** Durable retry, including a crash after commit but before queue.add.
+   * Claim a bounded batch across workers. Old unresolved moves need review,
+   * never an unguarded absolute rewrite of the Shopify stock level. */
+  @Cron('*/2 * * * *')
+  async retryPosStock() {
+    const batch = await this.prisma.$queryRaw<Array<{
+      id: string; org: string; pending: { warehouseId: string; moves: { variantId: string }[] };
+    }>>`
+      WITH due AS (
+        SELECT id FROM orders WHERE pos_sale AND cancelled_at IS NULL AND deleted_at IS NULL
+          AND jsonb_typeof(metadata->'posStockPending') = 'object'
+          AND created_at > (NOW() AT TIME ZONE 'UTC') - interval '20 hours'
+          AND created_at < (NOW() AT TIME ZONE 'UTC') - interval '1 minute'
+          AND COALESCE((metadata->>'posStockRetryAt')::bigint, 0) < EXTRACT(epoch FROM NOW())
+        ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE orders o SET metadata = o.metadata || jsonb_build_object(
+        'posStockRetryAt', floor(EXTRACT(epoch FROM NOW()))::bigint + 300)
+      FROM due WHERE o.id = due.id
+      RETURNING o.id, o.organization_id AS org, o.metadata->'posStockPending' AS pending`;
+    for (const { org, id, pending } of batch) {
+      try {
+        await addAvailabilityPush(this.shopifyPushQueue, org, pending.moves.map(m => m.variantId),
+          Priority.NORMAL, pending.warehouseId, id);
+      } catch (err) {
+        this.logger.warn('Shopify stock remains pending for POS order ' + id);
+      }
     }
   }
 
