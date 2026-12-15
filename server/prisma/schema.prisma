@@ -4271,3 +4271,29 @@ model SubscriptionPayment {
   @@index([paidAt])
   @@map("subscription_payments")
 }
+
+// Internal Razorpay test harness. No organization, entitlements or revenue relations.
+model RazorpaySandboxConfig {
+  id           String   @id
+  sealed       String
+  configuredBy String   @map("configured_by")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("razorpay_sandbox_config")
+}
+
+model RazorpaySandboxRun {
+  id          String    @id
+  operatorId  String    @map("operator_id")
+  plan        BillingPlan
+  planId      String    @map("plan_id")
+  status      String
+  paid        Boolean   @default(false)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  nextCheck   DateTime? @map("next_check")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([operatorId, createdAt])
+  @@index([nextCheck])
+  @@map("razorpay_sandbox_runs")
+}

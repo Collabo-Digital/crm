@@ -10,7 +10,7 @@ import {
     SubscriptionStatus,
 } from '@prisma/client';
 
-import { checkoutMode } from './workspace-checkout.service';
+import { checkoutReadiness } from './workspace-checkout.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BILLING_CURRENCIES, GST_PERCENT, PLANS } from './pricing';
 import { RazorpayService } from './razorpay.service';
@@ -83,10 +83,10 @@ export class BillingService {
     ) { }
 
     /** The price list, and which plans can be bought in which currency. */
-    plans() {
+    async plans() {
         return {
             plans: PLANS,
-            workspaceCheckout: checkoutMode(this.config),
+            workspaceCheckout: (await checkoutReadiness(this.config, this.razorpay)).mode,
             gstPercent: GST_PERCENT,
             checkout: Object.fromEntries(
                 PLANS.filter((p) => p.selfServe).map((p) => [p.id, BILLING_CURRENCIES.filter((c) => razorpayPlanId(this.config, p.id, c))]),

@@ -46,6 +46,11 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
             Your subscription is active.
           </p>
         )}
+        {user.isSuperAdmin && !online && (
+          <a href="/admin/users?panel=collections#team-checkout" className="mt-4 inline-flex text-sm font-medium underline underline-offset-4">
+            Open team test checkout
+          </a>
+        )}
         {records}
         {fallback}
       </>

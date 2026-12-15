@@ -1,3 +1,4 @@
+import { TeamSandbox } from './team-sandbox';
 import { AdminCollectionsController, OwnerCollectionsController } from './collections.controller';
 import { SubscriptionLedger } from './subscription-ledger';
 import { WorkspaceCheckoutController } from './workspace-checkout.controller';
@@ -27,6 +28,7 @@ import { RazorpayWebhookController } from './webhooks/razorpay-webhook.controlle
         RazorpayWebhookController,
     ],
     providers: [
+        TeamSandbox,
         SubscriptionLedger,
         WorkspaceCheckoutService,
         BillingService,
