@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openState, Denied, token } from '../state.mjs';
 import { createPortal } from '../portal.mjs';
 
 const origin='https://admin.collabo.store';
-function fixture(t) {
+function fixture(t,db=':memory:') {
   let time=Date.now();
-  const state=openState(':memory:',()=>time);
+  const state=openState(db,()=>time);
   t.after(()=>state.close());
   const setup=(role='owner')=>{
     const code=state.invite('ops-'+role,role);
@@ -58,8 +61,9 @@ test('idle expiry, absolute expiry, new login and logout end sessions',t=>{
   for(let i=0;i<5;i++){tick(300000);state.read(active,'dashboard')}
   tick(300000);assert.throws(()=>state.session(active),Denied);
   const a=login('owner');
-  const row=state.session(a);
-  const b=state.login({...row,counter:1},2);
+  const id=state.startReview(a,'action','challenge');
+  const b=state.login(state.active(id),2);
+  assert.throws(()=>state.consumeReview(b,'action'),Denied);
   assert.throws(()=>state.session(a),Denied);
   state.logout(b);
   assert.throws(()=>state.session(b),Denied);
@@ -71,12 +75,65 @@ test('roles and versions are enforced on the server, changes are audited',t=>{
   assert.throws(()=>state.read(finance,'audit'),Denied);
   assert.throws(()=>state.review(finance,'a','clear',0),Denied);
   assert.throws(()=>state.review(owner,'a','suspend',0),Denied);
-  state.review(owner,'a','check-setup',0);
-  assert.throws(()=>state.review(owner,'a','clear',0),Denied);
+  assert.throws(()=>state.review(owner,'a','check-setup',0),Denied);
+  const intent=JSON.stringify(['review','a','check-setup',0]);
+  state.startReview(owner,intent,'confirm');
+  const {user}=state.consumeReview(owner,intent);
+  state.review(owner,'a','check-setup',0,user,2);
+  assert.throws(()=>state.review(owner,'a','clear',0,{...user,counter:2},3),Denied);
   assert.equal(state.reviewFor('a').version,1);
   assert.equal(state.logs()[0].actor,'ops-owner');
   assert.equal(state.logs()[0].subject,'a');
   assert.equal(state.reviewFor('b'),undefined);
+});
+test('confirmation is single-use and scoped to a live owner session and exact action',t=>{
+  const {state,login,tick}=fixture(t);
+  const owner=login('owner'),finance=login('finance');
+  const action='review-a',other='review-b';
+  assert.throws(()=>state.startReview(finance,action,'x'),Denied);
+  state.startReview(owner,action,'first');
+  assert.throws(()=>state.consumeReview(finance,action),Denied);
+  assert.throws(()=>state.consumeReview(owner,other),Denied);
+  assert.throws(()=>state.consumeReview(owner,action),Denied);
+  state.startReview(owner,action,'second');
+  tick(60000);
+  assert.throws(()=>state.consumeReview(owner,action),Denied);
+  state.startReview(owner,action,'third');
+  const {challenge,user}=state.consumeReview(owner,action);
+  assert.equal(challenge,'third');
+  assert.throws(()=>state.consumeReview(owner,action),Denied);
+  state.revoke('ops-owner');
+  assert.throws(()=>state.review(owner,'a','check-setup',0,user,2),Denied);
+  assert.equal(state.reviewFor('a'),undefined);
+});
+test('lockdown persists across connections and invalidates in-flight and pending access',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'platform-tests-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const db=join(dir,'test.sqlite');
+  const {state,login,setup}=fixture(t,db);
+  const owner=login('owner'),support=login('support');
+  const pending=setup('finance');
+  const invite=state.invite('extra','support');
+  const nonce=state.challenge('access');
+  const key=state.startReview(owner,'action','challenge');
+  const user=state.active(key);
+  const other=openState(db);
+  other.lockdown();
+  other.close();
+  assert.throws(()=>state.session(owner),Denied);
+  assert.throws(()=>state.session(support),Denied);
+  assert.throws(()=>state.challenge('access'),Denied);
+  assert.throws(()=>state.invite('new','support'),Denied);
+  assert.throws(()=>state.login(user,2),Denied);
+  state.resume();
+  assert.throws(()=>state.consume(nonce,false),Denied);
+  assert.throws(()=>state.invited(invite),Denied);
+  assert.throws(pending.approve,Denied);
+  assert.throws(()=>state.consumeReview(owner,'action'),Denied);
+  assert.throws(()=>state.login(user,2),Denied);
+  assert.throws(()=>state.session(owner),Denied);
+  const next=state.login(state.active(key),2);
+  assert.equal(state.session(next).role,'owner');
 });
 async function http(t) {
   const ctx=fixture(t);

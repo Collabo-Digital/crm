@@ -51,6 +51,14 @@ export function createPortal({origin,state,reports}) {
   // Single instance, global backstop independent of any client-supplied IP.
   // Apply per-IP limits at the private proxy as well.
   let bucket=0,authCount=0,apiCount=0;
+  let alertWindow=-1,denials=0;
+  // Emit bounded, redacted signals for the private monitoring service.
+  function alert(event) {
+    const minute=Math.floor(Date.now()/60000);
+    if (alertWindow!==minute) { alertWindow=minute; denials=0; }
+    if (event==='denied' && ![1,5,20,100].includes(++denials)) return;
+    console.error(JSON.stringify({source:'collabo-platform',event,time:Date.now(),denials}));
+  }
   const app=createServer({ maxHeaderSize:16384,requestTimeout:10000,headersTimeout:7000 },async(req,res)=>{
     res.sendDate=true;
     for (const [k,v] of Object.entries(security)) res.setHeader(k,v);
@@ -72,7 +80,10 @@ export function createPortal({origin,state,reports}) {
         req.headers['sec-fetch-site']==='same-origin' && req.headers['x-platform']==='1');
       const minute=Math.floor(Date.now()/60000);
       if (bucket!==minute) { authCount=0; apiCount=0; bucket=minute; }
-      if ((auth && ++authCount>60) || (!auth && path!=='/logout' && ++apiCount>300)) return respond(429,{error:'slow-down'});
+      if ((auth && ++authCount>60) || (!auth && path!=='/logout' && ++apiCount>300)) {
+        if ((auth && authCount===61) || (!auth && apiCount===301)) alert('rate-limit');
+        return respond(429,{error:'slow-down'});
+      }
       const data=await json(req);
       const secret=getCookie(req,'staff');
       if (path==='/logout') {
@@ -111,15 +122,32 @@ export function createPortal({origin,state,reports}) {
           ...opts,credential:{id:user.credential,publicKey:user.public_key,counter:user.counter},
         });
         requireThat(authenticationInfo.userVerified);
-        const issued=state.login(user,authenticationInfo.newCounter);
+        const issued=state.login(user,authenticationInfo.newCounter,pending.generation);
         res.setHeader('Set-Cookie',[clear,cookie('staff',issued,lifetime/1000)]);
         return respond(200,{ok:true});
       }
       const viewer=state.session(secret);
-      if (path==='/review') {
-        requireThat(viewer.role==='owner' && typeof data.id==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(data.id));
-        requireThat(await reports.exists(data.id));
-        state.review(secret,data.id,data.flag,data.version);
+      if (path==='/review/start' || path==='/review') {
+        const {id,flag,version,credential}=data;
+        requireThat(viewer.role==='owner' && typeof id==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id));
+        requireThat(['clear','check-billing','check-setup'].includes(flag) &&
+          Number.isSafeInteger(version) && version>=0);
+        const intent=JSON.stringify(['review',id,flag,version]);
+        if (path==='/review/start') {
+          const options=await generateAuthenticationOptions({rpID,userVerification:'required',timeout:60000});
+          const key=state.startReview(secret,intent,options.challenge);
+          options.allowCredentials=[{type:'public-key',id:key}];
+          return respond(200,options);
+        }
+        const {user,challenge}=state.consumeReview(secret,intent);
+        requireThat(credential?.id===user.credential);
+        const {authenticationInfo}=await verify(verifyAuthenticationResponse,{
+          response:credential,expectedChallenge:challenge,expectedOrigin:origin,
+          expectedRPID:rpID,requireUserVerification:true,
+          credential:{id:user.credential,publicKey:user.public_key,counter:user.counter},
+        });
+        requireThat(authenticationInfo.userVerified && await reports.exists(id));
+        state.review(secret,id,flag,version,user,authenticationInfo.newCounter);
         return respond(200,{ok:true});
       }
       const page=path.slice(1);
@@ -139,6 +167,7 @@ export function createPortal({origin,state,reports}) {
       return respond(200,{staff,result});
     } catch (error) {
       if (error instanceof Denied) {
+        alert('denied');
         if (auth && authCount<=60 && req.headers.origin===origin && req.method==='POST') {
           try { state.record('anonymous','denied'+path); } catch { /* continue to deny */ }
         }

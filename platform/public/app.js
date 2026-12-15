@@ -89,7 +89,7 @@ function dashboard(r,staff) {
   content.append(button('Review subaccounts',()=>show('directory')));
 }
 function directory(r,staff) {
-  content.append(node('h1','Subaccounts'),node('p','Search by workspace name or exact ID. Flags are internal reminders only.'));
+  content.append(node('h1','Subaccounts'),node('p','Search by workspace name or exact ID. Flags are internal reminders. Confirm each change with your passkey.'));
   const input=node('input'),row=node('div');
   input.type='search';input.maxLength=80;input.value=search;input.placeholder='Workspace name or ID';input.ariaLabel='Search workspaces';
   const go=()=>{search=input.value.trim();page=1;show('directory')};
@@ -107,7 +107,14 @@ function directory(r,staff) {
           const seq=epoch;
           control.disabled=true;
           try {
-            await request('review',{id:a.id,flag:control.value,version:a.review?.version||0});
+            const intent={id:a.id,flag:control.value,version:a.review?.version||0};
+            const options=await request('review/start',intent);
+            if(seq!==epoch)return;
+            const assertion=await navigator.credentials.get({
+              publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options),
+            });
+            if(seq!==epoch)return;
+            await request('review',{...intent,credential:assertion.toJSON()});
             if (seq===epoch) await show('directory');
           } catch {if (seq===epoch)clear('Could not confirm that change. Sign in and check the current flag.')}
         };

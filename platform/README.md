@@ -19,6 +19,15 @@ Use a private interactive terminal. Run each command inside the console containe
 - `revoke owner-device` ends that credential and its sessions. Use a different label for a replacement. Each credential has a ten-minute idle timeout and a thirty-minute absolute limit. New sign-in invalidates the previous session for that credential. Revoke every label belonging to a departing staff member.
 - Support sees counts and the directory. Finance additionally sees monthly usage and GST summaries. Only the owner can see the audit log and change review flags. Flags are separate from workspace entitlement and payment state.
 
+## Private access and incident response
+
+- Keep the CRM on its own public routes. Reserve the staff hostname without a public A, AAAA or CNAME record. Check wildcard coverage. Resolve it only on the private network with a trusted TLS certificate. Never publish the origin or expose its port.
+- Create a private HTTPS application in Cloudflare Access with clientless access disabled. Start with no allow policy. Require both the single verified owner identity and a specifically approved, enrolled device. Limit enrolment to the owner identity. A generic client installation or company email domain is insufficient. Restrict private routing to this service and block direct access to other ports and addresses.
+- Before granting access, verify denial from an unmanaged device, a different user and the public Internet. Require a new verified assertion from the signed-in passkey for each review change. Confirmations expire after one minute and bind the exact workspace, change and version.
+- For an incident, use the operator CLI with `lockdown CONFIRM` from a trusted shell. This immediately ends all staff sessions, invalidates current challenges, invitations and pending approvals, and prevents new sign-ins across restarts. It leaves customer logins alone. Block the affected device in the gateway, use `list` and `revoke LABEL` for every affected passkey, and investigate before `resume CONFIRM`. Resume permits new sign-ins with remaining active keys. It never restores old sessions.
+- Route the service's JSON stderr events from source `collabo-platform` to independent monitoring. Notify the owner when `event` is `rate-limit` or when `denials` reaches 5 in a minute. Alerts contain no request data. Configure and test delivery separately. Log emission alone will not contact anyone. Keep independent gateway and host audit logs.
+- Test that the recovery device has a separately approved path through the private network before switching off merchant administration. Retain trusted server-console recovery access.
+
 ## Tests
 
 Run `npm ci --ignore-scripts` and `npm test`. For a disposable browser integration check run `python3 test/browser-check.py` with Playwright, Chromium and OpenSSL installed. Set CHROMIUM_PATH to use a specific local binary. This check uses synthetic data, a temporary localhost certificate and a virtual authenticator. It never enrols a production key.
