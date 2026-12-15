@@ -52,6 +52,7 @@ enum SubscriptionStatus {
   CANCELLED
   COMPLETED
   EXPIRED
+  PENDING // An attempted renewal has not settled
 }
 
 enum OnboardingStatus {
@@ -327,6 +328,8 @@ model Organization {
   externalSubscriptionId String?             @unique @map("external_subscription_id")
   billingProvider        BillingProvider?    @map("billing_provider")
   subscriptionStatus     SubscriptionStatus? @map("subscription_status")
+  subscriptionPaidAt     DateTime?           @map("subscription_paid_at")
+  subscriptionCheckAt    DateTime?           @map("subscription_check_at")
   currentPeriodEnd       DateTime?           @map("current_period_end")
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
@@ -422,6 +425,7 @@ model Organization {
   orderPayments          OrderPayment[]
   posActivities          PosActivity[]
 
+  @@index([subscriptionCheckAt])
   @@map("organizations")
 }
 

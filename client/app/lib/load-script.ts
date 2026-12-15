@@ -1,31 +1,27 @@
-const loadedScripts = new Set<string>();
+const scripts = new Map<string, Promise<void>>();
 
-/**
- * Loads a `<script>` tag once. Subsequent calls for the same URL resolve
- * immediately. Used to fetch Razorpay Checkout.js on demand from the choose-plan
- * page (we don't bundle it because it's third-party and loads from their CDN).
- */
+/** Share concurrent loads. A failed request must remain retryable. */
 export function loadScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (loadedScripts.has(src)) return resolve();
-    if (typeof document === "undefined") {
-      return reject(new Error("loadScript requires a browser environment"));
-    }
-
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      loadedScripts.add(src);
-      return resolve();
-    }
-
+  const existing = scripts.get(src);
+  if (existing) return existing;
+  const request = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = src;
     script.async = true;
+    const failed = () => {
+      clearTimeout(timer);
+      script.remove();
+      reject(new Error("Checkout could not load. Check your connection and try again."));
+    };
+    const timer = setTimeout(failed, 15000);
     script.onload = () => {
-      loadedScripts.add(src);
+      clearTimeout(timer);
       resolve();
     };
-    script.onerror = () => reject(new Error(`Failed to load ${src}`));
+    script.onerror = failed;
     document.body.appendChild(script);
   });
+  scripts.set(src, request);
+  void request.catch(() => scripts.delete(src));
+  return request;
 }

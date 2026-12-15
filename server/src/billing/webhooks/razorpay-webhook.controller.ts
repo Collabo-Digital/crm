@@ -3,6 +3,8 @@ import {
     Headers,
     HttpCode,
     Logger,
+    BadRequestException,
+    ServiceUnavailableException,
     Post,
     Req,
 } from '@nestjs/common';
@@ -10,6 +12,7 @@ import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { Public } from '../../auth/decorators/public.decorator';
+import { WorkspaceCheckoutService } from '../workspace-checkout.service';
 import { BillingService } from '../billing.service';
 import { RazorpayService } from '../razorpay.service';
 
@@ -18,7 +21,7 @@ import { RazorpayService } from '../razorpay.service';
  * - `@Public()` so JwtAuthGuard doesn't reject the unauthenticated request
  * - Raw body via `RawBodyRequest` (enabled in main.ts via `rawBody: true`)
  * - HMAC-SHA256 verification with constant-time compare
- * - Always returns 200 once verified (Razorpay retries on non-2xx)
+ * - Acknowledge after durable processing. Transient failures must be retried.
  */
 @Controller('webhooks')
 export class RazorpayWebhookController {
@@ -27,41 +30,53 @@ export class RazorpayWebhookController {
     constructor(
         private readonly razorpay: RazorpayService,
         private readonly billing: BillingService,
-    ) { }
+        private readonly workspace: WorkspaceCheckoutService,
+    ) {}
 
     @Public()
     @Post('razorpay')
     @HttpCode(200)
-    async handleWebhook(
-        @Req() req: RawBodyRequest<Request>,
-        @Headers('x-razorpay-signature') signature: string,
-    ) {
+    async handleWebhook(@Req() req: RawBodyRequest<Request>, @Headers('x-razorpay-signature') signature: string) {
         const rawBody = req.rawBody;
 
         if (!rawBody || !signature) {
             this.logger.warn('Razorpay webhook missing body or signature');
-            return { received: false };
+            throw new BadRequestException('Missing webhook signature');
         }
 
         if (!this.razorpay.verifyWebhookSignature(rawBody, signature)) {
             this.logger.warn('Razorpay webhook bad signature');
-            return { received: false };
+            throw new BadRequestException('Invalid webhook signature');
         }
 
-        const body = JSON.parse(rawBody.toString()) as {
-            event: string;
-            payload: unknown;
-        };
+        let body: { event: string; payload: unknown };
+        try {
+            body = JSON.parse(rawBody.toString());
+            if (!body || typeof body.event !== 'string' || !body.payload || typeof body.payload !== 'object') {
+                throw new Error();
+            }
+        } catch {
+            throw new BadRequestException('Malformed webhook');
+        }
 
         try {
+            const payload = body.payload as {
+                subscription?: { entity?: { id?: string } };
+                invoice?: { entity?: { subscription_id?: string } };
+            };
+            const id = body.event.startsWith('subscription.')
+                ? payload?.subscription?.entity?.id
+                : body.event === 'invoice.paid'
+                  ? payload?.invoice?.entity?.subscription_id
+                  : undefined;
+            if (id && (await this.workspace.receive(id))) return { received: true };
             await this.billing.handleWebhookEvent(
                 body.event,
                 body.payload as Parameters<BillingService['handleWebhookEvent']>[1],
             );
         } catch (err) {
-            this.logger.error(`Webhook ${body.event} processing failed`, err);
-            // Still return 200 — idempotent retry would re-fail anyway.
-            // Logged + alertable in monitoring.
+            this.logger.error('Razorpay event processing failed. Retry requested.');
+            throw new ServiceUnavailableException('Retry this event');
         }
 
         return { received: true };

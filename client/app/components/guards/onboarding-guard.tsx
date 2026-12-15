@@ -16,7 +16,7 @@ const BEFORE_WORKSPACE = new Set(["onboarding", "welcome", "organization"]);
  * Protects /onboarding/* routes.
  *
  * - Not authenticated → /auth/login
- * - /onboarding/choose-plan → the wizard (the plan step is switched off)
+ * - /onboarding/choose-plan → the wizard (checkout is now on the review step)
  * - No workspace yet → only the entry point, Welcome and Organization open;
  *   any later step goes back to the entry point
  * - Has a workspace → the wizard is its owner's, while it is still in setup:

@@ -44,6 +44,9 @@ export class UsageService {
             select: {
                 billingPlan: true,
                 billingCurrency: true,
+                billingProvider: true,
+                subscriptionCheckAt: true,
+                subscriptionPaidAt: true,
                 externalSubscriptionId: true,
                 subscriptionStatus: true,
                 currentPeriodEnd: true,
@@ -62,6 +65,9 @@ export class UsageService {
         return {
             period,
             usage,
+            selfServe: org.billingPlan !== BillingPlan.ADVANCE && org.billingProvider !== 'MANUAL' && currency === 'INR'
+                && ((!org.externalSubscriptionId && !org.subscriptionStatus) || !!org.subscriptionCheckAt
+                    || !!org.subscriptionStatus && ['CANCELLED', 'EXPIRED', 'COMPLETED'].includes(org.subscriptionStatus)),
             subscription: subscribed
                 ? {
                     plan: org.billingPlan,
@@ -72,7 +78,8 @@ export class UsageService {
                 : null,
             // What this month would add on the current plan. None without a
             // subscription, nor on Enterprise, which is billed by contract.
-            estimate: subscribed && org.billingPlan !== BillingPlan.ADVANCE
+            estimate: subscribed && org.subscriptionStatus === 'ACTIVE' && org.billingPlan !== BillingPlan.ADVANCE
+                && (!org.subscriptionCheckAt || (org.subscriptionPaidAt && org.subscriptionPaidAt <= periodRange(period).start))
                 ? usageCharges(pricingPlan(org.billingPlan), currency, usage)
                 : null,
             bills,

@@ -57,6 +57,7 @@ export type BillingInterval = "MONTHLY" | "YEARLY";
 
 /** Razorpay subscription lifecycle. Mirrors the Prisma `SubscriptionStatus` enum. */
 export type SubscriptionStatus =
+  | "PENDING"
   | "CREATED"
   | "AUTHENTICATED"
   | "ACTIVE"
@@ -71,13 +72,6 @@ export type SubscriptionStatus =
 /** Response from GET /billing/config — used to initialize Razorpay Checkout.js. */
 export interface BillingConfigResponse {
   razorpayKeyId: string | null;
-}
-
-/** Payload for POST /billing/onboarding-checkout. */
-export interface StartOnboardingCheckoutRequest {
-  billingPlan: BillingPlan;
-  billingInterval: BillingInterval;
-  currency?: BillingCurrency;
 }
 
 /** A price in each currency's main unit (rupees, dollars). */
@@ -107,6 +101,7 @@ export interface PricingPlan {
 
 /** Response from GET /billing/plans. */
 export interface BillingPlansResponse {
+  workspaceCheckout?: "test" | "live" | null;
   plans: PricingPlan[];
   gstPercent: number;
   /** The currencies each self-serve plan can be bought in right now. */
@@ -159,6 +154,7 @@ export interface UsageBill {
 
 /** Response from GET /billing/usage (owners and admins). */
 export interface BillingUsageSummary {
+  selfServe?: boolean;
   /** This month, "2026-10" (UTC). */
   period: string;
   usage: BillingUsage;
@@ -171,13 +167,6 @@ export interface BillingUsageSummary {
   /** What this month would add on the plan, in the subscription's currency; null without a usage-priced subscription. */
   estimate: UsageCharges | null;
   bills: UsageBill[];
-}
-
-/** Response from POST /billing/onboarding-checkout. */
-export interface StartOnboardingCheckoutResponse {
-  subscriptionId: string;
-  razorpayKeyId: string;
-  currency: "INR" | "USD";
 }
 
 /** Response from GET /billing/pending-status — polled while waiting for the webhook. */

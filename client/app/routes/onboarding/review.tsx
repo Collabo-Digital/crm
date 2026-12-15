@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link, Navigate } from "react-router";
 import { ArrowLeft, Check, CircleAlert, Loader2, Pencil } from "lucide-react";
 
+import { WorkspaceCheckout } from "~/components/billing/workspace-checkout";
 import { StepFrame } from "~/components/app/onboarding/step-frame";
 import { QueryErrorState } from "~/components/app/query-error-state";
 import { Button } from "~/components/ui/button";
@@ -266,6 +267,7 @@ export default function ReviewStepPage() {
           )}
         </>
       )}
+      {orgId && !unfinished.length && !isError && !isLoading && <WorkspaceCheckout key={orgId} orgId={orgId} />}
     </StepFrame>
   );
 }

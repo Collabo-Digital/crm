@@ -1,6 +1,7 @@
-import { Outlet } from "react-router";
+import { Link, Outlet } from "react-router";
 import { GuestGuard } from "~/components/guards/guest-guard";
 import { BrandCarousel } from "~/components/app/auth/brand-carousel";
+import { LEGAL_ENTITY } from "~/components/app/legal-page";
 import { BrandLogo } from "~/components/app/brand-logo";
 
 /**
@@ -25,8 +26,15 @@ export default function AuthLayout() {
             <Outlet />
           </div>
 
-          <p className="mt-8 text-center text-xs text-muted-foreground">
-            &copy; {new Date().getFullYear()} Collabo Digital Network
+          <nav aria-label="About Collabo" className="mt-7 flex max-w-sm flex-wrap justify-center gap-x-4 gap-y-2 text-center text-sm underline underline-offset-4">
+            <Link to="/product">Product</Link>
+            <Link to="/pricing">Pricing</Link>
+            <Link to="/contact">Contact</Link>
+            <Link to="/refunds">Cancellation and refunds</Link>
+            <Link to="/activation">Service activation</Link>
+          </nav>
+          <p className="mt-4 text-center text-xs text-muted-foreground">
+            &copy; {new Date().getFullYear()} {LEGAL_ENTITY}
           </p>
         </div>
       </div>

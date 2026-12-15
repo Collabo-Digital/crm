@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CreditCard, ExternalLink } from "lucide-react";
 
+import { WorkspaceCheckout } from "~/components/billing/workspace-checkout";
 import { CurrencyToggle, formatCount, formatMinor, formatPrice, PlanCards, PRICING_NOTE } from "~/components/billing/plan-cards";
 import { useBillingPlans, useBillingUsage } from "~/hooks/use-billing";
 import { formatDate } from "~/lib/format-date";
@@ -12,6 +13,7 @@ import { platformOffered } from "~/lib/channel-providers";
 export const BillingIcon = CreditCard;
 
 const SUBSCRIPTION_STATUS: Record<SubscriptionStatus, string> = {
+  PENDING: "Renewal payment pending",
   CREATED: "Awaiting payment",
   AUTHENTICATED: "Starting",
   ACTIVE: "Active",
@@ -159,14 +161,14 @@ export function BillingTab({ orgId }: { orgId: string }) {
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            This workspace isn't on a paid plan yet. This month's usage is below; nothing is charged for it.
+            This workspace isn't on a paid plan yet. This month's usage is shown below. There is no charge for it.
           </p>
         )}
       </Card>
 
       <Card
         title={`${monthName(summary.period)} so far`}
-        help={plan?.price ? "Usage over your plan is billed after the month ends: added to your next invoice when you pay by card, or sent as a payment link." : undefined}
+        help={estimate ? "Usage over your plan is billed after the month ends: added to your next invoice when you pay by card, or sent as a payment link." : undefined}
       >
         <UsageMeters usage={summary.usage} plan={plan?.price ? plan : null} currency={currency} />
         {estimate && (
@@ -198,10 +200,21 @@ export function BillingTab({ orgId }: { orgId: string }) {
       </Card>
 
       {catalog && (
-        <Card title="Plans" help={PRICING_NOTE} action={<CurrencyToggle value={planCurrency} onChange={setChosen} />}>
-          <PlanCards catalog={catalog} currency={planCurrency} current={sub ? sub.plan : null} />
-        </Card>
+        <WorkspaceCheckout
+          key={orgId}
+          orgId={orgId}
+          fallback={
+            <Card title="Plans" help={PRICING_NOTE} action={<CurrencyToggle value={planCurrency} onChange={setChosen} />}>
+              <PlanCards catalog={catalog} currency={planCurrency} current={sub ? sub.plan : null} />
+            </Card>
+          }
+        />
       )}
+
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm underline underline-offset-4">
+        <a href="/refunds" target="_blank" rel="noopener noreferrer">Cancellation and refunds</a>
+        <a href="/contact" target="_blank" rel="noopener noreferrer">Billing support</a>
+      </div>
 
       {summary.bills.length > 0 && (
         <Card title="Usage bills" help="Each month's usage over your plan, billed once the month is over.">
