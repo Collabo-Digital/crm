@@ -1,3 +1,5 @@
+import { WorkspaceCheckoutController } from './workspace-checkout.controller';
+import { WorkspaceCheckoutService } from './workspace-checkout.service';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -14,8 +16,8 @@ import { RazorpayWebhookController } from './webhooks/razorpay-webhook.controlle
 
 @Module({
     imports: [ConfigModule, PrismaModule],
-    controllers: [BillingController, BillingUsageController, RazorpayWebhookController],
-    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService],
+    controllers: [WorkspaceCheckoutController, BillingController, BillingUsageController, RazorpayWebhookController],
+    providers: [WorkspaceCheckoutService, BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService],
     exports: [BillingService, UsageMeter],
 })
 export class BillingModule { }

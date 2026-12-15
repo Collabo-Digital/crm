@@ -4,8 +4,7 @@ import type {
   BillingPlansResponse,
   BillingUsageSummary,
   PendingStatusResponse,
-  StartOnboardingCheckoutRequest,
-  StartOnboardingCheckoutResponse,
+  SubscriptionStatus,
 } from "~/types/api";
 
 /**
@@ -22,13 +21,16 @@ export const billingService = {
       .get<BillingConfigResponse>("/billing/config")
       .then((response) => response.data),
 
-  /** Create a Razorpay Customer + Subscription for the authenticated user. */
-  startOnboardingCheckout: (data: StartOnboardingCheckoutRequest) =>
+  startSubscription: (plan: "BASIC" | "GROWTH") =>
     apiClient
-      .post<StartOnboardingCheckoutResponse>(
-        "/billing/onboarding-checkout",
-        data,
+      .post<{ status: SubscriptionStatus; amount: number; mode: "live" | "test"; subscriptionId: string; razorpayKeyId: string }>(
+        "/billing/workspace/checkout", { plan },
       )
+      .then((response) => response.data),
+
+  checkSubscription: (confirmation?: { paymentId: string; signature: string; subscriptionId: string }) =>
+    apiClient
+      .post<{ status: SubscriptionStatus | null }>(confirmation ? "/billing/workspace/confirm" : "/billing/workspace/refresh", confirmation ?? {})
       .then((response) => response.data),
 
   /** Poll the user's pending-subscription status (waiting for webhook). */

@@ -1,0 +1,229 @@
+import {
+    BadRequestException,
+    ConflictException,
+    ForbiddenException,
+    Injectable,
+    Logger,
+    ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
+import { BillingPlan, SubscriptionStatus as Status, Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { GST_PERCENT, pricingPlan } from './pricing';
+import { razorpayPlanId } from './razorpay-plans';
+import { RazorpayService, RazorpaySubscription } from './razorpay.service';
+
+const terminal = new Set<Status>([Status.CANCELLED, Status.EXPIRED, Status.COMPLETED]);
+
+export function checkoutMode(config: ConfigService) {
+    const mode = config.get<string>('SUBSCRIPTION_CHECKOUT');
+    if (mode !== 'live' && mode !== 'test') return null;
+    if (
+        !config.get<string>('RAZORPAY_KEY_ID')?.startsWith('rzp_' + mode + '_') ||
+        !config.get('RAZORPAY_KEY_SECRET') ||
+        !config.get('RAZORPAY_WEBHOOK_SECRET')
+    )
+        return null;
+    if (mode === 'live' && config.get('billing.razorpayApiBase') !== 'https://api.razorpay.com') return null;
+    return mode;
+}
+
+export function currentStatus(sub: RazorpaySubscription): Status {
+    const status = Status[sub.status.toUpperCase() as keyof typeof Status];
+    if (!status) throw new ServiceUnavailableException('Unknown subscription status. Please check again.');
+    // Authorising a mandate is not the first successful billing cycle.
+    if (status === Status.ACTIVE && !(Number(sub.paid_count) > 0)) return Status.AUTHENTICATED;
+    return status;
+}
+
+type Confirmation = { paymentId: string; signature: string; subscriptionId: string };
+const select = {
+    billingPlan: true,
+    billingProvider: true,
+    billingCurrency: true,
+    subscriptionStatus: true,
+    externalSubscriptionId: true,
+    subscriptionCheckAt: true,
+    deletedAt: true,
+} as const;
+
+@Injectable()
+export class WorkspaceCheckoutService {
+    private readonly logger = new Logger(WorkspaceCheckoutService.name);
+    constructor(
+        private readonly db: PrismaService,
+        private readonly gateway: RazorpayService,
+        private readonly config: ConfigService,
+    ) {}
+
+    private async locked<T>(
+        orgId: string,
+        fn: (tx: Prisma.TransactionClient, org: Prisma.OrganizationGetPayload<{ select: typeof select }>) => Promise<T>,
+    ) {
+        // Serialize owner clicks, callbacks, notification retries and scheduled refreshes per workspace.
+        return this.db.$transaction(
+            async (tx) => {
+                await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
+                const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId }, select });
+                if (org.deletedAt) throw new ForbiddenException('Workspace is closed.');
+                return fn(tx, org);
+            },
+            { timeout: 35000, maxWait: 5000 },
+        );
+    }
+
+    async start(orgId: string, plan: BillingPlan) {
+        const mode = checkoutMode(this.config);
+        const planId = razorpayPlanId(this.config, plan, 'INR');
+        const price = pricingPlan(plan).price?.INR;
+        if (!['BASIC', 'GROWTH'].includes(plan) || !mode || !planId || !price || !this.gateway.isConfigured()) {
+            throw new ServiceUnavailableException('This subscription is not available yet.');
+        }
+        const remote = await this.gateway.fetchMonthlyPlan(planId);
+        const amount = Math.round(price * (100 + GST_PERCENT));
+        if (
+            remote.id !== planId ||
+            remote.period !== 'monthly' ||
+            remote.interval !== 1 ||
+            remote.item.currency !== 'INR' ||
+            remote.item.amount !== amount
+        ) {
+            throw new ConflictException('The billing plan and the checkout price differ. Please contact support.');
+        }
+        const result = await this.locked(orgId, async (tx, org) => {
+            if (
+                org.billingProvider === 'MANUAL' ||
+                org.billingPlan === 'ADVANCE' ||
+                (org.billingCurrency && org.billingCurrency !== 'INR') ||
+                (!org.externalSubscriptionId && org.subscriptionStatus && !terminal.has(org.subscriptionStatus))
+            ) {
+                throw new ConflictException('Contact your account manager about this plan.');
+            }
+            if (org.externalSubscriptionId && (!org.subscriptionStatus || !terminal.has(org.subscriptionStatus))) {
+                if (!org.subscriptionCheckAt || org.billingPlan !== plan || org.billingCurrency !== 'INR') {
+                    throw new ConflictException('This workspace already has a subscription or an unfinished checkout.');
+                }
+                const existing = await this.check(tx, orgId, org.externalSubscriptionId, org.billingPlan);
+                return { subscriptionId: org.externalSubscriptionId, status: existing };
+            }
+            const sub = await this.gateway.createWorkspaceSubscription(planId, orgId);
+            if (!sub.id || sub.plan_id !== planId || sub.status !== 'created' || sub.quantity !== 1) {
+                throw new ServiceUnavailableException('Subscription could not be confirmed.');
+            }
+            await tx.organization.update({
+                where: { id: orgId },
+                data: {
+                    billingProvider: 'RAZORPAY',
+                    billingPlan: plan,
+                    billingInterval: 'MONTHLY',
+                    billingCurrency: 'INR',
+                    externalSubscriptionId: sub.id,
+                    externalCustomerId: null,
+                    subscriptionStatus: Status.CREATED,
+                    currentPeriodEnd: null,
+                    subscriptionPaidAt: null,
+                    subscriptionCheckAt: new Date(Date.now() + 300000),
+                },
+            });
+            return { subscriptionId: sub.id, status: Status.CREATED };
+        });
+        return { ...result, mode, amount, razorpayKeyId: this.gateway.getKeyId() };
+    }
+
+    private async check(tx: Prisma.TransactionClient, orgId: string, id: string, plan: BillingPlan) {
+        const sub = await this.gateway.fetchSubscription(id);
+        if (sub.id !== id || sub.plan_id !== razorpayPlanId(this.config, plan, 'INR') || sub.quantity !== 1) {
+            throw new ConflictException('Subscription details do not match this workspace.');
+        }
+        const status = currentStatus(sub);
+        // Monthly counters have no day-level breakdown. Start charging extras
+        // only for full months after the first confirmed payment.
+        if (status === Status.ACTIVE) {
+            await tx.organization.updateMany({
+                where: { id: orgId, subscriptionPaidAt: null },
+                data: { subscriptionPaidAt: new Date() },
+            });
+        }
+        const nextDelay = status === Status.ACTIVE ? 12 * 3600000 : 5 * 60000;
+        await tx.organization.update({
+            where: { id: orgId },
+            data: {
+                subscriptionStatus: status,
+                subscriptionCheckAt: terminal.has(status) ? null : new Date(Date.now() + nextDelay),
+                ...(sub.customer_id ? { externalCustomerId: sub.customer_id } : {}),
+                currentPeriodEnd: sub.current_end ? new Date(sub.current_end * 1000) : null,
+            },
+        });
+        return status;
+    }
+
+    async refresh(orgId: string, confirmation?: Confirmation, expectedId?: string) {
+        return this.locked(orgId, async (tx, org) => {
+            const id = org.externalSubscriptionId;
+            if (!id && confirmation) throw new BadRequestException('No checkout to confirm.');
+            if (!id || (expectedId && expectedId !== id)) return null;
+            if (
+                confirmation &&
+                (confirmation.subscriptionId !== id ||
+                    !this.gateway.validCheckout(confirmation.paymentId, id, confirmation.signature))
+            ) {
+                throw new BadRequestException('Payment confirmation could not be verified.');
+            }
+            if (!org.subscriptionCheckAt || (org.subscriptionStatus && terminal.has(org.subscriptionStatus)))
+                return org.subscriptionStatus;
+            return this.check(tx, orgId, id, org.billingPlan);
+        });
+    }
+
+    // A webhook is a wake-up signal. Read today's state under the same lock even for delayed notifications.
+    async receive(id: string): Promise<boolean> {
+        const org = await this.db.organization.findUnique({
+            where: { externalSubscriptionId: id },
+            select: { id: true, subscriptionCheckAt: true, subscriptionStatus: true, deletedAt: true },
+        });
+        if (!org) return false;
+        if (org.deletedAt || (org.subscriptionStatus && terminal.has(org.subscriptionStatus))) return true;
+        if (!org.subscriptionCheckAt) return false;
+        await this.refresh(org.id, undefined, id);
+        return true;
+    }
+
+    @Cron('0 * * * * *')
+    async reconcile() {
+        if (!this.gateway.isConfigured()) return;
+        const now = new Date();
+        const due = await this.db.organization.findMany({
+            where: {
+                subscriptionCheckAt: { lte: now },
+                deletedAt: null,
+                externalSubscriptionId: { not: null },
+                subscriptionStatus: { notIn: [...terminal] },
+            },
+            orderBy: [{ subscriptionCheckAt: 'asc' }, { id: 'asc' }],
+            take: 100,
+            select: { id: true, subscriptionCheckAt: true, externalSubscriptionId: true },
+        });
+        for (let i = 0; i < due.length; i += 4) {
+            await Promise.all(
+                due.slice(i, i + 4).map(async (org) => {
+                    if (!org.externalSubscriptionId) return;
+                    try {
+                        const claim = await this.db.organization.updateMany({
+                            where: {
+                                id: org.id,
+                                subscriptionCheckAt: org.subscriptionCheckAt,
+                                externalSubscriptionId: org.externalSubscriptionId,
+                            },
+                            data: { subscriptionCheckAt: new Date(Date.now() + 3 * 60000) },
+                        });
+                        if (!claim.count) return;
+                        await this.refresh(org.id, undefined, org.externalSubscriptionId);
+                    } catch {
+                        this.logger.warn('Subscription check deferred for workspace ' + org.id);
+                    }
+                }),
+            );
+        }
+    }
+}

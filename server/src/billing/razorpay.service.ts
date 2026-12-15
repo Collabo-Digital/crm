@@ -16,7 +16,10 @@ interface RazorpayCustomer {
     email: string;
 }
 
-interface RazorpaySubscription {
+export interface RazorpaySubscription {
+    paid_count?: number;
+    quantity?: number;
+    customer_id?: string | null;
     id: string;
     status: string;
     current_end: number | null;
@@ -109,6 +112,31 @@ export class RazorpayService implements OnModuleInit {
                 fail_existing: 0,
             }) as unknown as Promise<RazorpayCustomer>,
         );
+    }
+
+    async fetchMonthlyPlan(id: string) {
+        return this.rest<{ id: string; period: string; interval: number; item: { amount: number; currency: string } }>(
+            'GET', `/v1/plans/${encodeURIComponent(id)}`,
+        );
+    }
+
+    // The expected subscription ID always comes from the locked workspace record.
+    validCheckout(paymentId: string, subscriptionId: string, signature: string): boolean {
+        const key = this.config.get<string>('RAZORPAY_KEY_SECRET');
+        if (!key || !/^[0-9a-f]{64}$/.test(signature)) return false;
+        const expected = createHmac('sha256', key).update(paymentId + '|' + subscriptionId).digest();
+        return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+    }
+
+    createWorkspaceSubscription(planId: string, orgId: string): Promise<RazorpaySubscription> {
+        return this.rest('POST', '/v1/subscriptions', {
+            plan_id: planId,
+            quantity: 1,
+            total_count: 120,
+            customer_notify: 1,
+            expire_by: Math.floor(Date.now()/1000) + 86400,
+            notes: { organization_id: orgId },
+        });
     }
 
     async createSubscription(input: {

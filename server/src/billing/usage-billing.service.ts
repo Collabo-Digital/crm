@@ -75,6 +75,7 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
                 subscriptionStatus: SubscriptionStatus.ACTIVE,
                 billingPlan: { in: USAGE_PRICED },
                 createdAt: { lt: periodRange(period).end },
+                OR: [{ subscriptionCheckAt: null }, { subscriptionPaidAt: { lte: periodRange(period).start } }],
                 // Not yet billed, or a bill that may be taken up again.
                 usageBills: {
                     none: {
@@ -154,10 +155,17 @@ export class UsageBillingService implements OnModuleInit, OnModuleDestroy {
             where: { id: bill.organizationId },
             select: {
                 name: true,
+                subscriptionPaidAt: true,
+                subscriptionCheckAt: true,
+                subscriptionStatus: true,
                 externalSubscriptionId: true,
                 members: { where: { role: UserRole.OWNER }, select: { user: { select: { email: true } } }, take: 1 },
             },
         });
+        if (org.subscriptionCheckAt && (org.subscriptionStatus !== SubscriptionStatus.ACTIVE || !org.subscriptionPaidAt
+            || org.subscriptionPaidAt > periodRange(bill.period).start)) {
+            return { status: UsageBillStatus.SKIPPED, note: 'No full paid month on this subscription.' };
+        }
         const sub = await this.razorpay.fetchSubscription(org.externalSubscriptionId!);
         if (sub.status !== 'active') return { status: UsageBillStatus.SKIPPED, note: `The subscription is ${sub.status}.` };
         const onPlan = planOfRazorpayId(this.config, sub.plan_id);

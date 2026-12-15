@@ -1,5 +1,4 @@
 import {
-    BadRequestException,
     ForbiddenException,
     Injectable,
     Logger,
@@ -7,14 +6,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-    BillingInterval,
-    BillingPlan,
     Prisma,
     SubscriptionStatus,
 } from '@prisma/client';
 
+import { checkoutMode } from './workspace-checkout.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BILLING_CURRENCIES, BillingCurrency, GST_PERCENT, PLANS, pricingPlan } from './pricing';
+import { BILLING_CURRENCIES, GST_PERCENT, PLANS } from './pricing';
 import { RazorpayService } from './razorpay.service';
 import { razorpayPlanId } from './razorpay-plans';
 import { UsageBillingService } from './usage-billing.service';
@@ -72,27 +70,7 @@ const ENDED_SUBSCRIPTION: SubscriptionStatus[] = [
     SubscriptionStatus.EXPIRED,
 ];
 
-/**
- * Orchestrates the onboarding payment flow.
- *
- *   1. Client calls POST /billing/onboarding-checkout
- *      → we create a Razorpay Subscription (no pre-created Customer; the
- *        customer is captured automatically when the user pays in the modal)
- *      → store pending state on User
- *      → return { subscriptionId } so the client can mount Checkout.js
- *
- *   2. User completes payment in the modal
- *      → Razorpay webhook fires `subscription.activated`
- *      → handleWebhookEvent flips pendingSubscriptionStatus = ACTIVE and
- *        captures the customer_id Razorpay assigned during checkout
- *
- *   3. Client polls GET /billing/pending-status, sees ACTIVE, advances to
- *      account-type → POST /organizations(/personal)
- *
- *   4. Inside the org-create $transaction, applyPendingSubscriptionToOrg copies
- *      User.pending_* → Organization.* and clears the pending fields. If status
- *      is not ACTIVE/AUTHENTICATED, throws 403.
- */
+/** Catalog, earlier onboarding purchases, existing subscriptions and usage callbacks. */
 @Injectable()
 export class BillingService {
     private readonly logger = new Logger(BillingService.name);
@@ -108,110 +86,12 @@ export class BillingService {
     plans() {
         return {
             plans: PLANS,
+            workspaceCheckout: checkoutMode(this.config),
             gstPercent: GST_PERCENT,
             checkout: Object.fromEntries(
                 PLANS.filter((p) => p.selfServe).map((p) => [p.id, BILLING_CURRENCIES.filter((c) => razorpayPlanId(this.config, p.id, c))]),
             ),
             salesEmail: this.config.get<string>('billing.salesEmail') ?? null,
-        };
-    }
-
-    /**
-     * Razorpay errors are plain objects (not Error instances), so without this
-     * helper they get logged as `[object Object]`. Pulls the human-readable
-     * description out of the SDK error and re-throws as a 400 with the real
-     * message, while logging the full payload server-side for debugging.
-     */
-    private rethrowRazorpay(operation: string, err: unknown): never {
-        const detail = this.extractRazorpayError(err);
-        this.logger.error(
-            `Razorpay ${operation} failed: ${JSON.stringify(err, null, 2)}`,
-        );
-        throw new BadRequestException(
-            detail ?? `Razorpay ${operation} failed. Check server logs.`,
-        );
-    }
-
-    private extractRazorpayError(err: unknown): string | null {
-        if (!err || typeof err !== 'object') return null;
-        const e = err as Record<string, unknown>;
-        // Shape 1: { statusCode, error: { description, code, ... } }
-        if (e.error && typeof e.error === 'object') {
-            const inner = e.error as Record<string, unknown>;
-            if (typeof inner.description === 'string') return inner.description;
-        }
-        // Shape 2: { message: '...' } (HttpException already)
-        if (typeof e.message === 'string') return e.message;
-        return null;
-    }
-
-    /**
-     * Creates a Razorpay Subscription and persists pending state on the User.
-     *
-     * Note: we do NOT pre-create a Razorpay Customer. The Razorpay Subscriptions
-     * API doesn't accept `customer_id` in the standard checkout flow — the
-     * customer is captured automatically when the user pays in the modal. We
-     * pass the user's email via `notify_info` to pre-fill the modal.
-     *
-     * `pendingExternalCustomerId` is populated later from the
-     * `subscription.activated` webhook (Razorpay tells us the customer_id once
-     * the customer pays).
-     */
-    async startOnboardingCheckout(
-        userId: string,
-        plan: BillingPlan,
-        interval: BillingInterval,
-        currency: BillingCurrency,
-    ) {
-        const pricing = pricingPlan(plan);
-        if (!pricing.selfServe) {
-            throw new BadRequestException(`${pricing.name} is set up with the Collabo team. Talk to us to start it.`);
-        }
-        if (interval !== BillingInterval.MONTHLY) {
-            throw new BadRequestException('Plans are billed monthly.');
-        }
-        const planId = razorpayPlanId(this.config, plan, currency);
-        if (!planId) {
-            throw new BadRequestException(`The ${pricing.name} plan cannot be bought in ${currency} yet.`);
-        }
-        const user = await this.prisma.user.findUniqueOrThrow({
-            where: { id: userId },
-        });
-        this.logger.log(
-            `Creating subscription: planId=${planId} userEmail=${user.email} currency=${currency}`,
-        );
-
-        let subscription: Awaited<
-            ReturnType<typeof this.razorpay.createSubscription>
-        >;
-        try {
-            subscription = await this.razorpay.createSubscription({
-                planId,
-                notifyEmail: user.email,
-                notes: { userId, plan, interval, currency },
-            });
-        } catch (err) {
-            this.rethrowRazorpay('subscription creation', err);
-        }
-
-        await this.prisma.user.update({
-            where: { id: userId },
-            data: {
-                pendingBillingPlan: plan,
-                pendingBillingInterval: interval,
-                pendingBillingCurrency: currency,
-                pendingExternalSubscriptionId: subscription.id,
-                pendingSubscriptionStatus: SubscriptionStatus.CREATED,
-                pendingCurrentPeriodEnd: null,
-                // pendingExternalCustomerId will be populated from the webhook
-                // payload (subscription.activated.entity.customer_id).
-            },
-        });
-
-        return {
-            subscriptionId: subscription.id,
-            razorpayKeyId: this.razorpay.getKeyId(),
-            currency,
         };
     }
 
@@ -235,14 +115,7 @@ export class BillingService {
         };
     }
 
-    /**
-     * Atomic helper called from inside OrganizationService.create() and
-     * createPersonal()'s `$transaction`. Copies User.pending_* → Organization
-     * billing fields, clears the pending fields. Throws if no ACTIVE/AUTHENTICATED
-     * subscription — this is the server-side hard gate that prevents an org from
-     * being created without payment. The plan is the one paid for, whatever
-     * the create request said.
-     */
+    /** Attach an earlier onboarding purchase inside the org creation transaction. */
     async applyPendingSubscriptionToOrg(
         tx: Prisma.TransactionClient,
         userId: string,
@@ -263,18 +136,9 @@ export class BillingService {
 
         const status = user.pendingSubscriptionStatus;
 
-        // TEMP: pricing/billing step is hidden from users during onboarding.
-        // Allow orgs to be created without a paid subscription. When billing
-        // ships, remove this early-return to restore the payment gate below.
-        if (!status) {
-            return;
-        }
-
-        const isPaid =
-            status === SubscriptionStatus.ACTIVE ||
-            status === SubscriptionStatus.AUTHENTICATED;
-
-        if (!isPaid) {
+        // New workspaces are created before optional owner checkout.
+        if (!status) return;
+        if (status !== SubscriptionStatus.ACTIVE) {
             throw new ForbiddenException(
                 'Subscription payment required before creating an organization',
             );
@@ -330,8 +194,8 @@ export class BillingService {
             if (!ENDED_SUBSCRIPTION.includes(this.mapRazorpayStatus(sub.status))) {
                 await this.razorpay.cancelSubscription(subscriptionId);
             }
-        } catch (err) {
-            this.logger.error(`Cancelling subscription ${subscriptionId} of org ${orgId} failed: ${this.extractRazorpayError(err) ?? JSON.stringify(err)}`);
+        } catch {
+            this.logger.error('Workspace subscription cancellation failed for org ' + orgId);
             throw new ServiceUnavailableException(
                 'Your Collabo subscription could not be cancelled with Razorpay just now, so the workspace was not deleted. Try again in a few minutes.',
             );
@@ -356,6 +220,8 @@ export class BillingService {
             case 'subscription.halted':
             case 'subscription.cancelled':
             case 'subscription.completed':
+            case 'subscription.paused':
+            case 'subscription.resumed':
             case 'subscription.pending': {
                 const sub = payload.subscription?.entity;
                 if (!sub) return;
@@ -409,6 +275,7 @@ export class BillingService {
         const map: Record<string, SubscriptionStatus> = {
             created: SubscriptionStatus.CREATED,
             authenticated: SubscriptionStatus.AUTHENTICATED,
+            pending: SubscriptionStatus.PENDING,
             active: SubscriptionStatus.ACTIVE,
             paused: SubscriptionStatus.PAUSED,
             halted: SubscriptionStatus.HALTED,
@@ -447,7 +314,11 @@ export class BillingService {
 
         // Post-org-creation: subscription is on the Organization (renewals etc.)
         const orgResult = await this.prisma.organization.updateMany({
-            where: { externalSubscriptionId: razorpaySubId },
+            where: {
+                externalSubscriptionId: razorpaySubId,
+                subscriptionCheckAt: null,
+                OR: [{ subscriptionStatus: null }, { subscriptionStatus: { notIn: ENDED_SUBSCRIPTION } }],
+            },
             data: {
                 subscriptionStatus: status,
                 currentPeriodEnd: periodEnd,

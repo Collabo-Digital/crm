@@ -133,6 +133,7 @@ export class BillingReconciler {
         const map: Record<string, SubscriptionStatus> = {
             created: SubscriptionStatus.CREATED,
             authenticated: SubscriptionStatus.AUTHENTICATED,
+            pending: SubscriptionStatus.PENDING,
             active: SubscriptionStatus.ACTIVE,
             paused: SubscriptionStatus.PAUSED,
             halted: SubscriptionStatus.HALTED,

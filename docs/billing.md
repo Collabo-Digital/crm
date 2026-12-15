@@ -71,38 +71,40 @@ Enterprise is invoiced by its contract and gets no usage bill.
 
 ## Razorpay setup (Collabo's own account)
 
-1. Create monthly plans: **Basic** at ₹5,000 and **Growth** at ₹15,000. Razorpay
-   charges exactly the plan amount, so if GST is to be collected on the plan
-   itself, create them at ₹5,900 and ₹17,700, or set up tax in Razorpay. For
-   dollars, also create Basic at $59 and Growth at $179; that needs Razorpay's
-   international payments switched on.
-2. Set each plan id in the server's environment: `RAZORPAY_PLAN_BASIC_INR`,
-   `RAZORPAY_PLAN_GROWTH_INR`, `RAZORPAY_PLAN_BASIC_USD`, `RAZORPAY_PLAN_GROWTH_USD`.
-   Test and live mode have different ids. A plan without an id cannot be bought
-   in that currency, and the plan page says so.
-3. Add `payment_link.paid` to the events of Collabo's Razorpay webhook
-   (`/api/v1/webhooks/razorpay`), beside the subscription and `invoice.paid`
-   events it already has.
-4. Set `BILLING_SALES_EMAIL` to the address Enterprise's "Talk to us" writes to.
-5. `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` are as
-   before. `RAZORPAY_API_BASE` is only for local tests.
+The owner can subscribe from the last setup review or Settings → Billing.
+Setup remains optional. The old pre-workspace checkout no longer creates
+subscriptions. Existing purchases and pending-status lookups are retained.
+
+1. Apply the Prisma migration before upgrading the API. Leave
+   `SUBSCRIPTION_CHECKOUT=off` initially. This stops new starts and keeps
+   webhook processing and reconciliation working for prior checkouts.
+2. In an isolated staging environment with a separate database, set the test
+   `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and a separate random
+   `RAZORPAY_WEBHOOK_SECRET` through the server secret store. Use approved
+   monthly INR plans in that mode. `RAZORPAY_PLAN_BASIC_INR` must charge
+   ₹5,900 and `RAZORPAY_PLAN_GROWTH_INR` ₹17,700. Both include 18% GST.
+   Do not apply additional tax at checkout. USD and Enterprise remain
+   information-only in this flow. Keep `RAZORPAY_API_BASE` unset.
+3. Register a dedicated signed webhook on the corresponding API host at
+   `/api/v1/webhooks/razorpay`. Subscribe to subscription lifecycle events
+   (authenticated, activated, charged, pending, halted, paused, resumed,
+   cancelled and completed), `invoice.paid` and `payment_link.paid`. Use
+   the identical webhook secret. Never reuse a merchant's integration secret.
+4. Set `SUBSCRIPTION_CHECKOUT=test` on staging. Check both prices, dismiss
+   and resume, duplicate clicks, payment confirmation, renewal failure,
+   cancellation and webhook retries. A workspace is marked active only after
+   Razorpay reports an active subscription with a paid cycle. Checkout
+   expires in 24 hours. Monthly plans allow up to 120 billing cycles.
+   Extra usage starts with the first full calendar month after payment.
+5. After website approval, repeat with live credentials, live plans and a
+   separate production webhook. Set `SUBSCRIPTION_CHECKOUT=live` only after
+   verification. Never point the live database at test credentials or
+   replace credentials used for existing subscriptions. Disable new checkout
+   via `off` if needed. This does not cancel existing mandates.
 
 Indian card and UPI mandates need the customer to approve each recurring charge
 above a limit (₹15,000 for most businesses), so a Growth renewal with GST may
 need the subscriber's approval each month. Check with Razorpay.
-
-## Still switched off
-
-- **The payment step in onboarding.** New workspaces are created without paying:
-  `applyPendingSubscriptionToOrg` in `billing.service.ts` returns early when
-  there is no subscription (marked TEMP), and `onboarding-guard.tsx` sends
-  `/onboarding/choose-plan` on to account-type. Remove both to require a plan.
-  The plan the subscriber paid for is what the workspace gets, whatever the
-  create request says.
-- **Subscribing from Settings.** A workspace that already exists cannot start a
-  subscription there yet.
-- **Enterprise** is set by the Collabo team:
-  `UPDATE organizations SET billing_plan = 'ADVANCE' WHERE id = '…';`
 
 ## Local testing
 
