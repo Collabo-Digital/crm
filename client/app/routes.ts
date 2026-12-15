@@ -7,6 +7,7 @@ export default [
   route("contact", "routes/public/contact.tsx"),
   route("refunds", "routes/public/refunds.tsx"),
   route("activation", "routes/public/activation.tsx"),
+  route("shipping", "routes/public/shipping.tsx"),
 
   // The bill a customer opens from the link sent after a counter sale. Public:
   // outside the app layout and its sign-in.

@@ -49,6 +49,7 @@ export function PublicSite({ children }: { children: React.ReactNode }) {
           <nav aria-label="Policies">
             <Link to="/terms">Terms of service</Link>
             <Link to="/refunds">Cancellation and refunds</Link>
+            <Link to="/shipping">Shipping and exchange</Link>
             <Link to="/privacy">Privacy policy</Link>
             <Link to="/data-deletion">Data deletion</Link>
           </nav>

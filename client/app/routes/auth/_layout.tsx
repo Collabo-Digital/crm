@@ -32,6 +32,7 @@ export default function AuthLayout() {
             <Link to="/contact">Contact</Link>
             <Link to="/refunds">Cancellation and refunds</Link>
             <Link to="/activation">Service activation</Link>
+            <Link to="/shipping">Shipping and exchange</Link>
           </nav>
           <p className="mt-4 text-center text-xs text-muted-foreground">
             &copy; {new Date().getFullYear()} {LEGAL_ENTITY}
