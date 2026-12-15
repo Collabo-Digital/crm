@@ -14,7 +14,6 @@ import {
   LogOut,
   User,
   Receipt,
-  ShieldCheck,
   ArrowLeftRight,
   FileText,
   Lock,
@@ -186,17 +185,9 @@ export function Navbar({ immersive = false }: { immersive?: boolean }) {
       ? item.href
       : item.children?.find((child) => canAccess(child.href))?.href ?? null;
 
-  // Every member sees every pill; the ones they cannot open render locked
-  // rather than hidden (see lib/sections.ts for who can open what). An extra
-  // Super Admin link is visible to real Collabo-team super admins (never while
-  // impersonating — the impersonation token has isSuperAdmin=false).
-  //
-  // Influencers are the exception: they are an outside party, so they see only
-  // the sections their permissions open rather than a bar of locked staff tabs.
-  const allLinks: NavItem[] =
-    user?.isSuperAdmin && !impersonatedBy
-      ? [...NAV_LINKS, { label: "Super Admin", href: "/admin/users", icon: ShieldCheck }]
-      : NAV_LINKS;
+  // The platform console lives on a separate origin. Merchant sessions
+  // never expose a platform navigation link, even with a cached legacy flag.
+  const allLinks: NavItem[] = NAV_LINKS;
   // Unread chats on the Inbox pill, for members who can open it.
   const { data: inboxCounts } = useInboxCounts(canAccess("/inbox") && !isInfluencer);
   const withBadges = allLinks.map((item) =>
@@ -376,11 +367,7 @@ export function Navbar({ immersive = false }: { immersive?: boolean }) {
                     {user?.firstName ?? "Steve"} {user?.lastName ?? "Rogers"}
                   </span>
                   <span className="text-caption text-muted-foreground">
-                    {impersonatedBy
-                      ? "Impersonating"
-                      : user?.isSuperAdmin
-                        ? "Super Admin"
-                        : roleLabel(currentOrg?.role)}
+                    {impersonatedBy ? "Impersonating" : roleLabel(currentOrg?.role)}
                   </span>
                 </div>
                 <ChevronDown className="hidden size-3.5 text-muted-foreground md:block" />

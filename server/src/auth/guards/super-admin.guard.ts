@@ -4,15 +4,9 @@ import { ALLOW_IMPERSONATED_KEY, IS_SUPER_ADMIN_KEY } from '../decorators/super-
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 
 /**
- * Guard that enforces the @SuperAdmin() decorator.
- *
- * Passes when:
- *   - the route/controller is NOT marked @SuperAdmin(), OR
- *   - the caller's JWT has `isSuperAdmin === true`, OR
- *   - the route is marked @AllowImpersonated() and the caller's JWT has `impersonatedBy`
- *     set — so an impersonated session can still hit `/admin/stop-impersonating` to
- *     return to its super-admin self. (stopImpersonation itself re-verifies the super
- *     admin via the impersonatedBy claim.)
+ * The separate staff console accepts only an approved passkey session.
+ * No merchant JWT, including pre-cutover super admins, can reach historical
+ * platform tools. Existing support sessions retain only the validated exit.
  */
 @Injectable()
 export class SuperAdminGuard implements CanActivate {
@@ -26,14 +20,13 @@ export class SuperAdminGuard implements CanActivate {
         if (!required) return true;
 
         const user = context.switchToHttp().getRequest<{ user: JwtPayload }>().user;
-        if (user?.isSuperAdmin) return true;
 
         const allowImpersonated = this.reflector.get<boolean>(
             ALLOW_IMPERSONATED_KEY,
             context.getHandler(),
         );
-        if (allowImpersonated && user?.impersonatedBy) return true;
+        if (allowImpersonated && user?.impersonatedBy && user.impersonatorSid && user.sid) return true;
 
-        throw new ForbiddenException('Super admin access required');
+        throw new ForbiddenException('Use the separate staff console');
     }
 }

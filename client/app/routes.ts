@@ -136,9 +136,6 @@ export default [
     route("profile", "routes/app/profile.tsx"),
     route("settings", "routes/app/settings.tsx"),
     route("settings/:tab", "routes/app/settings.tsx", { id: "settings-tab" }),
-    // Super admin (Collabo team only) — guarded inside the route components.
-    route("admin/users", "routes/app/admin/users.tsx"),
-    route("admin/users/:userId", "routes/app/admin/user-detail.tsx"),
     // Any other URL: a not-found page that keeps the navbar, rather than the
     // root error page with nowhere to go.
     route("*", "routes/app/not-found.tsx"),

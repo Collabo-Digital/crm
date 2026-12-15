@@ -145,14 +145,14 @@ describe('AuthService — impersonation survives refresh and workspace switch', 
   describe('stopping', () => {
     const stop = { sid: 's1', targetUserId: 'u1', impersonatorSid: 'admin-sid' };
 
-    it("hands back admin tokens, checking the admin's session before retiring it", async () => {
+    it("returns only merchant tokens, checking the admin's session before retiring it", async () => {
       const { service, redis, jwt } = build();
       const live = new Set(['s1', 'admin-sid']);
       redis.isAuthSessionActive.mockImplementation((sid: string) => Promise.resolve(live.has(sid)));
       redis.deleteAuthSession.mockImplementation((sid: string) => Promise.resolve(void live.delete(sid)));
 
-      await expect(service.stopImpersonation(ADMIN, stop)).resolves.toMatchObject({ user: { id: ADMIN, isSuperAdmin: true } });
-      expect(jwt.sign).toHaveBeenCalledWith(expect.objectContaining({ sub: ADMIN, isSuperAdmin: true }));
+      await expect(service.stopImpersonation(ADMIN, stop)).resolves.toMatchObject({ user: { id: ADMIN, isSuperAdmin: false } });
+      expect(jwt.sign).toHaveBeenCalledWith(expect.objectContaining({ sub: ADMIN, isSuperAdmin: false }));
     });
 
     // Otherwise a support session that outlived a forced logout of the admin
