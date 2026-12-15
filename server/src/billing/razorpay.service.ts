@@ -17,6 +17,7 @@ interface RazorpayCustomer {
 }
 
 export interface RazorpaySubscription {
+    short_url?: string | null;
     paid_count?: number;
     charge_at?: number | null;
     quantity?: number;
@@ -261,6 +262,7 @@ export class RazorpayService implements OnModuleInit {
         try {
             res = await fetch(`${base}${path}`, {
                 method,
+                redirect: 'error',
                 headers: {
                     authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,
                     ...(body ? { 'content-type': 'application/json' } : {}),

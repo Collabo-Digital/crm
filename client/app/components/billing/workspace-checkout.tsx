@@ -1,5 +1,5 @@
 import { OwnerCollections } from "./owner-collections";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPrice, PlanCards, PRICING_NOTE } from "~/components/billing/plan-cards";
 import { Button } from "~/components/ui/button";
 import { useBillingPlans, useBillingUsage } from "~/hooks/use-billing";
@@ -23,6 +23,40 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
+  // A return navigation is not proof of payment. Ask the server to read the
+  // bound subscription again, including when Back restores the page from cache.
+  useEffect(() => {
+    if (!enabled) return;
+    const onReturn = () => {
+      const session = useAuthStore.getState();
+      if (session.currentOrgId !== orgId || session.impersonatedBy) return;
+      const key = "collabo:hosted-checkout:" + orgId;
+      try {
+        if (!sessionStorage.getItem(key)) return;
+        sessionStorage.removeItem(key);
+      } catch {
+        void refetch();
+        return;
+      }
+      inFlight.current = true;
+      setBusy(true);
+      setConsent("");
+      setMessage("Checking with Razorpay…");
+      void billingService.checkSubscription()
+        .then(({ status }) => setMessage(status === "ACTIVE"
+          ? "Payment confirmed."
+          : "Payment is not confirmed yet. If you paid, check the status before trying again."))
+        .catch(() => setMessage("Unable to verify payment. Check the status before trying again."))
+        .finally(() => {
+          inFlight.current = false;
+          setBusy(false);
+          if (useAuthStore.getState().currentOrgId === orgId) void refetch();
+        });
+    };
+    onReturn();
+    window.addEventListener("pageshow", onReturn);
+    return () => window.removeEventListener("pageshow", onReturn);
+  }, [enabled, orgId, refetch]);
   if (!enabled || !summary || !catalog || !user) return fallback;
 
   const sub = summary.subscription;
@@ -111,19 +145,33 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
     setBusy(true);
     setMessage("Opening secure checkout…");
     try {
-      await loadScript("https://checkout.razorpay.com/v1/checkout.js");
-      if (!sameWorkspace() || !window.Razorpay) throw new Error();
       const data = await billingService.startSubscription(plan.id);
       if (data.status !== "CREATED")
         return finish("Subscription status updated. Check your plan before continuing.");
       if (
         !sameWorkspace() ||
         data.amount !== amount ||
-        data.mode !== catalog?.workspaceCheckout ||
-        !data.razorpayKeyId
+        data.mode !== catalog?.workspaceCheckout
       ) {
         return finish("Checkout details changed. Refresh to review your plan.");
       }
+      if ("hostedUrl" in data) {
+        if (data.mode !== "live" || data.razorpayKeyId || !data.hostedUrl ||
+            !/^https:\/\/rzp\.io\/(?:rzp|i|l)\/[A-Za-z0-9_-]{3,128}$/.test(data.hostedUrl)) {
+          return finish("Unable to verify the payment link. Check your subscription status.");
+        }
+        try {
+          sessionStorage.setItem("collabo:hosted-checkout:" + orgId, "1");
+        } catch {
+          // Manual status checks and webhooks still work with storage blocked.
+        }
+        finish("Return to Billing after payment to check your status.");
+        window.location.assign(data.hostedUrl);
+        return;
+      }
+      if (!data.razorpayKeyId) throw new Error();
+      await loadScript("https://checkout.razorpay.com/v1/checkout.js");
+      if (!sameWorkspace() || !window.Razorpay) throw new Error();
       let submitted = false;
       const checkout = new window.Razorpay({
         key: data.razorpayKeyId,
@@ -190,6 +238,9 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
               }
             />
             <p className="text-xs text-muted-foreground">{PRICING_NOTE}</p>
+            {catalog.workspaceCheckout === "live" && (
+              <p className="text-sm">Authorise payment on Razorpay, then return to Billing to check your subscription.</p>
+            )}
             {plan.id === "GROWTH" && (
               <p className="text-xs text-muted-foreground">
                 Your bank may ask you to approve each renewal for this amount.

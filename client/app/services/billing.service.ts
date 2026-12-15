@@ -23,7 +23,14 @@ export const billingService = {
 
   startSubscription: (plan: "BASIC" | "GROWTH") =>
     apiClient
-      .post<{ status: SubscriptionStatus; amount: number; mode: "live" | "test"; subscriptionId: string; razorpayKeyId: string }>(
+      .post<{
+        status: SubscriptionStatus;
+        amount: number;
+        mode: "live" | "test";
+        subscriptionId: string;
+        razorpayKeyId: string | null;
+        hostedUrl?: string | null;
+      }>(
         "/billing/workspace/checkout", { plan },
       )
       .then((response) => response.data),

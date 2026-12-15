@@ -81,6 +81,7 @@ export const validationSchema = Joi.object({
     RAZORPAY_API_BASE: Joi.string().uri().optional(),
     MESSAGING_CHANNELS: Joi.string().pattern(/^(WHATSAPP|INSTAGRAM|FACEBOOK)(,(WHATSAPP|INSTAGRAM|FACEBOOK))*$/i).optional(),
     SUBSCRIPTION_CHECKOUT: Joi.string().valid('off','test','live','auto').optional(),
+    RAZORPAY_HOSTED_CHECKOUT: Joi.string().valid('true', 'false').optional(),
     RAZORPAY_APPROVED_HOST: Joi.string().valid('app.collabo.store', '').optional(),
     RAZORPAY_PLAN_BASIC_INR: Joi.string().pattern(/^plan_[A-Za-z0-9]+$/).optional(),
     RAZORPAY_PLAN_BASIC_USD: Joi.string().pattern(/^plan_[A-Za-z0-9]+$/).optional(),
