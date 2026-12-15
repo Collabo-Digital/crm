@@ -1,0 +1,18 @@
+<!doctype html><html lang="en-IN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collabo • Platform administration</title>
+<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><main><section id="login">
+<div class="brand">collabo</div><small>STAFF ACCESS</small>
+<h1>Platform sign-in</h1><p>Use your approved passkey and verify with your device PIN or biometrics.</p>
+<button id="enter">Sign in with a passkey</button>
+<details><summary>Enrol a new staff device</summary>
+<label for="invite">One-time enrolment code</label>
+<input type="password" maxlength="43" id="invite" autocomplete="off" spellcheck="false">
+<button id="enrol">Create a passkey</button></details>
+<output id="notice" role="status"></output>
+</section><div id="console" hidden>
+<header><div class="brand">collabo</div><small>PLATFORM ADMIN</small><span id="who"></span><button id="leave">Sign out</button></header>
+<nav aria-label="Staff tools"></nav><section id="content" aria-live="polite"></section>
+<footer>Merchant data is read-only. Review flags are internal to the staff console.</footer>
+</div></main></body></html>
