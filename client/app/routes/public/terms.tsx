@@ -8,7 +8,7 @@ export function meta() {
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of service" updated="4 November 2026">
+    <LegalPage title="Terms of service" updated="15 December 2026">
       <p>
         These terms apply to Collabo (app.collabo.store), provided by {LEGAL_ENTITY}, India ("Collabo", "we", "us"). By
         creating an account or using Collabo you agree to them on behalf of yourself and the business you sign up for.
@@ -51,7 +51,13 @@ export default function TermsPage() {
       <LegalSection title="Plans and payment">
         <p>
           Paid plans are billed in advance for each period through our payment provider. Fees are non-refundable unless
-          the law requires otherwise. Messaging charges set by Meta are separate.
+          the law requires otherwise. Messaging charges set by Meta are separate. Our{" "}
+          <Link to="/pricing">pricing</Link> shows monthly charges, GST, allowances and extra usage.
+        </p>
+        <p>
+          For monthly subscriptions, you authorise recurring payment through Razorpay until cancellation or the
+          end of the agreed billing schedule. Read how we <Link to="/activation">activate digital access</Link> and
+          how to <Link to="/refunds">cancel a subscription or raise a payment issue</Link>.
         </p>
       </LegalSection>
 

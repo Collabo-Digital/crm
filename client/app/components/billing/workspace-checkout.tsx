@@ -151,6 +151,10 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
           {plan.id === "GROWTH" && (
             <p className="text-xs text-muted-foreground">Your bank may ask you to approve each renewal for this amount.</p>
           )}
+          <p className="text-sm">
+            Review <a href="/activation" target="_blank" rel="noopener noreferrer" className="underline">activation and renewal</a>
+            {" "}and <a href="/refunds" target="_blank" rel="noopener noreferrer" className="underline">cancellation and refunds</a> before paying.
+          </p>
           <label className="flex items-start gap-3">
             <input
               type="checkbox"

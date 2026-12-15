@@ -211,6 +211,11 @@ export function BillingTab({ orgId }: { orgId: string }) {
         />
       )}
 
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm underline underline-offset-4">
+        <a href="/refunds" target="_blank" rel="noopener noreferrer">Cancellation and refunds</a>
+        <a href="/contact" target="_blank" rel="noopener noreferrer">Billing support</a>
+      </div>
+
       {summary.bills.length > 0 && (
         <Card title="Usage bills" help="Each month's usage over your plan, billed once the month is over.">
           <ul className="divide-y rounded-lg border">

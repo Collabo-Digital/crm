@@ -2,6 +2,11 @@ import { type RouteConfig, index, layout, route } from "@react-router/dev/routes
 
 export default [
   index("routes/home.tsx"),
+  route("product", "routes/public/product.tsx"),
+  route("pricing", "routes/public/pricing.tsx"),
+  route("contact", "routes/public/contact.tsx"),
+  route("refunds", "routes/public/refunds.tsx"),
+  route("activation", "routes/public/activation.tsx"),
 
   // The bill a customer opens from the link sent after a counter sale. Public:
   // outside the app layout and its sign-in.
