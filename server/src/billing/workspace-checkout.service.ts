@@ -17,7 +17,12 @@ import { RazorpayService, RazorpaySubscription } from './razorpay.service';
 const terminal = new Set<Status>([Status.CANCELLED, Status.EXPIRED, Status.COMPLETED]);
 
 export function checkoutMode(config: ConfigService) {
-    const mode = config.get<string>('SUBSCRIPTION_CHECKOUT');
+    const flag = config.get<string>('SUBSCRIPTION_CHECKOUT');
+    const production = config.get('NODE_ENV') === 'production';
+    const approved = config.get('RAZORPAY_APPROVED_HOST') === 'app.collabo.store';
+    // The host is an operator attestation after merchant review. Dashboard mode is not an activation signal.
+    const mode = (!flag || flag === 'auto') && production && approved ? 'live' : flag;
+    if (mode === 'live' && production && !approved) return null;
     if (mode === 'test' && config.get('NODE_ENV') === 'production') return null;
     if (mode !== 'live' && mode !== 'test') return null;
     if (
@@ -28,6 +33,41 @@ export function checkoutMode(config: ConfigService) {
         return null;
     if (mode === 'live' && config.get('billing.razorpayApiBase') !== 'https://api.razorpay.com') return null;
     return mode;
+}
+
+export function monthlyPriceOK(remote: Awaited<ReturnType<RazorpayService['fetchMonthlyPlan']>>, id: string, plan: BillingPlan) {
+    const price = pricingPlan(plan).price?.INR;
+    return !!price && remote?.id === id && remote.period === 'monthly' && remote.interval === 1 &&
+        remote.item?.currency === 'INR' && remote.item.amount === Math.round(price * (100 + GST_PERCENT));
+}
+
+// Coalesce concurrent customer requests. On gateway errors show requests and retry on the next interval.
+const checks = new WeakMap<RazorpayService, { until: number; basic: string; growth: string; valid: Promise<boolean> }>();
+export async function checkoutReadiness(config: ConfigService, gateway?: RazorpayService) {
+    const mode = checkoutMode(config);
+    const basic = razorpayPlanId(config, 'BASIC', 'INR');
+    const growth = razorpayPlanId(config, 'GROWTH', 'INR');
+    const flags = {
+        host: config.get('RAZORPAY_APPROVED_HOST') === 'app.collabo.store',
+        credentials: !!config.get<string>('RAZORPAY_KEY_ID')?.startsWith('rzp_live_') &&
+            !!config.get('RAZORPAY_KEY_SECRET') && config.get('billing.razorpayApiBase') === 'https://api.razorpay.com',
+        webhook: !!config.get('RAZORPAY_WEBHOOK_SECRET'),
+        planIds: !!basic && !!growth && basic !== growth,
+        paused: ['off','test'].includes(config.get<string>('SUBSCRIPTION_CHECKOUT') ?? ''),
+        prices: false,
+    };
+    if (mode === 'test' && (basic || growth)) return { mode, flags } as const;
+    if (mode !== 'live' || !gateway?.isConfigured() || !basic || !growth || !flags.planIds) return { mode: null, flags };
+    let current = checks.get(gateway);
+    if (!current || current.until <= Date.now() || current.basic !== basic || current.growth !== growth) {
+        const valid = Promise.all([gateway.fetchMonthlyPlan(basic), gateway.fetchMonthlyPlan(growth)])
+            .then(([a,b]) => monthlyPriceOK(a,basic,'BASIC') && monthlyPriceOK(b,growth,'GROWTH'))
+            .catch(() => false);
+        current = { until: Date.now() + 60000, basic, growth, valid };
+        checks.set(gateway, current);
+    }
+    flags.prices = await current.valid;
+    return { mode: flags.prices ? mode : null, flags } as const;
 }
 
 export function currentStatus(sub: RazorpaySubscription): Status {
@@ -105,7 +145,7 @@ export class WorkspaceCheckoutService {
     }
 
     async start(orgId: string, plan: BillingPlan) {
-        const mode = checkoutMode(this.config);
+        const { mode } = await checkoutReadiness(this.config, this.gateway);
         const planId = razorpayPlanId(this.config, plan, 'INR');
         const price = pricingPlan(plan).price?.INR;
         if (!['BASIC', 'GROWTH'].includes(plan) || !mode || !planId || !price || !this.gateway.isConfigured()) {
@@ -113,13 +153,7 @@ export class WorkspaceCheckoutService {
         }
         const remote = await this.gateway.fetchMonthlyPlan(planId);
         const amount = Math.round(price * (100 + GST_PERCENT));
-        if (
-            remote.id !== planId ||
-            remote.period !== 'monthly' ||
-            remote.interval !== 1 ||
-            remote.item.currency !== 'INR' ||
-            remote.item.amount !== amount
-        ) {
+        if (!monthlyPriceOK(remote, planId, plan)) {
             throw new ConflictException('The billing plan and the checkout price differ. Please contact support.');
         }
         const result = await this.locked(orgId, async (tx, org) => {

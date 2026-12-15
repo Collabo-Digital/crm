@@ -21,8 +21,9 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { SuperAdmin } from '../auth/decorators/super-admin.decorator';
 import type { SessionPayload } from '../auth/interfaces/jwt-payload.interface';
 import { PrismaService } from '../prisma/prisma.service';
-import { razorpayPlanId } from './razorpay-plans';
-import { checkoutMode } from './workspace-checkout.service';
+import { RazorpayService } from './razorpay.service';
+import { TeamSandbox, TestSetup } from './team-sandbox';
+import { checkoutReadiness } from './workspace-checkout.service';
 import { pricingPlan } from './pricing';
 import { SubscriptionLedger } from './subscription-ledger';
 
@@ -163,6 +164,8 @@ export class AdminCollectionsController {
     constructor(
         private db: PrismaService,
         private config: ConfigService,
+        private gateway?: RazorpayService,
+        private sandbox?: TeamSandbox,
     ) {}
 
     private async staff(u: SessionPayload) {
@@ -187,6 +190,33 @@ export class AdminCollectionsController {
             select: { id: true },
         });
         if (!staff) throw new ForbiddenException('Admin access changed');
+    }
+
+    @Get('sandbox')
+    @Header('Cache-Control', 'private, no-store')
+    async testHistory(@CurrentUser() u: SessionPayload) {
+        await this.staff(u);
+        return this.sandbox!.list(u.sub);
+    }
+
+    @Post('sandbox/setup')
+    @Header('Cache-Control', 'private, no-store')
+    async setup(@CurrentUser() u: SessionPayload, @Body() keys: TestSetup) {
+        await this.staff(u);
+        return this.sandbox!.configure(u.sub, keys);
+    }
+
+    @Post('sandbox/start')
+    @Header('Cache-Control', 'private, no-store')
+    async simulate(@CurrentUser() u: SessionPayload, @Body() body: RequestPlan) {
+        await this.staff(u);
+        return this.sandbox!.start(u.sub, body.plan);
+    }
+
+    @Post('sandbox/:id/check')
+    async checkTest(@CurrentUser() u: SessionPayload, @Param('id') id: string) {
+        await this.staff(u);
+        return this.sandbox!.check(u.sub, id);
     }
 
     @Patch('requests/:id')
@@ -288,12 +318,11 @@ export class AdminCollectionsController {
                 where: { ...live, failures: { gt: 0 } },
             }),
         ]);
+        const ready = await checkoutReadiness(this.config, this.gateway);
         const summary = {
             asOf: now,
-            mode:
-                razorpayPlanId(this.config, 'BASIC', 'INR') || razorpayPlanId(this.config, 'GROWTH', 'INR')
-                    ? (checkoutMode(this.config) ?? 'off')
-                    : 'off',
+            mode: ready.mode ?? 'off',
+            readiness: ready.flags,
             monthStart,
             total: {
                 gross: total._sum.amount ?? 0,

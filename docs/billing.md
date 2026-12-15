@@ -98,7 +98,7 @@ subscriptions. Existing purchases and pending-status lookups are retained.
    expires in 24 hours. Monthly plans allow up to 120 billing cycles.
    Extra usage starts with the first full calendar month after payment.
 5. After website approval, repeat with live credentials, live plans and a
-   separate production webhook. Set `SUBSCRIPTION_CHECKOUT=live` only after
+   separate production webhook. Confirm `RAZORPAY_APPROVED_HOST=app.collabo.store` and set `SUBSCRIPTION_CHECKOUT=auto` only after
    verification. Never point the live database at test credentials or
    replace credentials used for existing subscriptions. Disable new checkout
    via `off` if needed. This does not cancel existing mandates.
@@ -132,3 +132,31 @@ gross captures by paid date in India. The lifetime figure subtracts refunds.
 Compare settlement, fees and separate usage links directly in Razorpay.
 The page CSV estimates GST for review. It cannot replace a tax invoice,
 credit note or return. Confirm the app hostname with Razorpay before launch.
+
+## Internal Razorpay tests and promotion
+
+Verified, allowlisted superadmins can open Test checkout in Collections.
+Use the platform merchant's two Test Mode plan IDs and a dedicated test key.
+The API verifies both prices before storing the test configuration once,
+encrypted with AES-GCM and a key derived from the server's encryption key.
+Use synthetic buyer details. Each operator can resume one open simulation
+per plan. The worker checks Razorpay and stops paid test subscriptions.
+Test history is separate from tenant access, invoicing and the live ledger.
+Keep the encryption key stable. Before replacing a connected test credential,
+finish pending tests, revoke the old key and remove the singleton sandbox
+configuration on the server. Leave history intact.
+
+Dashboard mode is a dashboard preference. It cannot convert a test agreement.
+After KYC and approval of app.collabo.store, provision the new merchant's
+live keys, dedicated verified webhook and both live monthly plan IDs in the
+API host secret store. Confirm the webhook works before setting
+`RAZORPAY_APPROVED_HOST=app.collabo.store` and `SUBSCRIPTION_CHECKOUT=auto`
+in the same rollout. Restart the API with the new environment. No code build
+is required. The host setting records operator confirmation. The readiness
+screen checks the presence of the webhook secret, not delivery.
+
+On production, auto mode (or an omitted mode with explicit host confirmation)
+checks the live credentials against both plans. Checkout appears only when
+both match. A failed check is retried when the one-minute cache expires.
+`SUBSCRIPTION_CHECKOUT=off` always stops new starts. Existing subscriber
+reconciliation continues. Nobody is enrolled from a test run or a request.

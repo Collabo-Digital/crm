@@ -1,3 +1,4 @@
+import { TeamCheckout, type CheckoutFlags } from "./team-checkout";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, ArrowLeft, RefreshCw } from "lucide-react";
@@ -38,6 +39,7 @@ type Report = {
   items: Line[];
   count: number;
   summary: {
+    readiness?: CheckoutFlags;
     mode: "off" | "test" | "live";
     asOf: string;
     active: number;
@@ -200,6 +202,7 @@ export function Collections() {
               </button>
             )}
           </div>
+          {metrics.readiness && <TeamCheckout flags={metrics.readiness} />}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
               [
