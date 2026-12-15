@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { TeamSandbox } from './team-sandbox';
-import { checkoutReadiness } from './workspace-checkout.service';
+import { checkoutReadiness, hostedSubscriptionUrl, WorkspaceCheckoutService } from './workspace-checkout.service';
 import { AdminCollectionsController } from './collections.controller';
 
 const keys = {
@@ -61,6 +61,69 @@ describe('Live checkout preflight', () => {
         } finally {
             jest.useRealTimers();
         }
+    });
+});
+describe('Hosted subscription authorisation', () => {
+    const config = { ...live, RAZORPAY_APPROVED_HOST: '', RAZORPAY_HOSTED_CHECKOUT: 'true' };
+    it.each([
+        { SUBSCRIPTION_CHECKOUT: 'off' },
+        { SUBSCRIPTION_CHECKOUT: 'test' },
+        { SUBSCRIPTION_CHECKOUT: 'live' },
+        { RAZORPAY_HOSTED_CHECKOUT: 'false' },
+        { NODE_ENV: 'development' },
+        { RAZORPAY_KEY_ID: keys.keyId },
+        { RAZORPAY_WEBHOOK_SECRET: '' },
+    ])('stays closed with %j', async (patch) => {
+        const gateway = { isConfigured: () => true, fetchMonthlyPlan: jest.fn(async (id: string) => price(id)) };
+        const state = await checkoutReadiness(new ConfigService({ ...config, ...patch }), gateway as never);
+        expect(state.mode).toBeNull();
+        expect(gateway.fetchMonthlyPlan).not.toHaveBeenCalled();
+    });
+    it.each([
+        undefined, null, 'http://rzp.io/i/abc', 'https://rzp.io.invalid/i/abc',
+        'https://rzp.io@invalid.example/i/abc', 'https://rzp.io/i/abc?next=elsewhere',
+        'https://rzp.io/i/../abc', 'https://rzp.io/i/abc#fragment',
+    ])('rejects missing or unexpected link %s', (url) => {
+        expect(() => hostedSubscriptionUrl(url)).toThrow();
+    });
+    it('resumes one bound subscription without exposing embedded checkout or claiming site approval', async () => {
+        const org = {};
+        const tx = {
+            $queryRaw: jest.fn(),
+            organization: {
+                findUniqueOrThrow: async () => org,
+                update: async ({ data }: { data: object }) => Object.assign(org, data),
+            },
+            billingContract: { upsert: async ({ create }: { create: object }) => create },
+        };
+        const db = { $transaction: async (callback: (t: typeof tx) => unknown) => callback(tx) };
+        const sub = {
+            id: 'sub_fixture', plan_id: keys.BASIC, status: 'created', quantity: 1, paid_count: 0, short_url: '',
+        };
+        const gateway = {
+            isConfigured: () => true, getKeyId: () => config.RAZORPAY_KEY_ID,
+            fetchMonthlyPlan: async (id: string) => price(id),
+            createWorkspaceSubscription: jest.fn(async () => sub),
+            fetchSubscription: jest.fn(async () => sub),
+        };
+        const settings = new ConfigService(config);
+        expect(await checkoutReadiness(settings, gateway as never)).toMatchObject({
+            mode: 'live', flags: { host: false, hosted: true, prices: true },
+        });
+        const service = new WorkspaceCheckoutService(db as never, gateway as never, settings);
+        await expect(service.start('org', 'BASIC')).rejects.toThrow('No valid Razorpay');
+        expect(org).toMatchObject({ externalSubscriptionId: sub.id });
+        sub.short_url = 'https://rzp.io/rzp/Example';
+        await expect(service.start('org', 'BASIC')).resolves.toEqual({
+            status: 'CREATED', subscriptionId: sub.id, mode: 'live', amount: 590000,
+            hostedUrl: sub.short_url, razorpayKeyId: null,
+        });
+        sub.status = 'active';
+        await expect(service.start('org', 'BASIC')).resolves.toMatchObject({
+            status: 'AUTHENTICATED', hostedUrl: null, razorpayKeyId: null,
+        });
+        expect(gateway.createWorkspaceSubscription).toHaveBeenCalledTimes(1);
+        expect(gateway.fetchSubscription).toHaveBeenCalledWith(sub.id);
     });
 });
 describe('Internal test checkout', () => {

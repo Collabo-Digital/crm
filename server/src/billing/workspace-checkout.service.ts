@@ -16,13 +16,29 @@ import { RazorpayService, RazorpaySubscription } from './razorpay.service';
 
 const terminal = new Set<Status>([Status.CANCELLED, Status.EXPIRED, Status.COMPLETED]);
 
+// Hosted authorisation is a separate production route. It never attests that
+// the app origin was approved or returns the embedded Checkout credentials.
+function usesHostedCheckout(config: ConfigService) {
+    return config.get('NODE_ENV') === 'production' &&
+        config.get('SUBSCRIPTION_CHECKOUT') === 'auto' &&
+        config.get('RAZORPAY_HOSTED_CHECKOUT') === 'true';
+}
+
+export function hostedSubscriptionUrl(value: unknown) {
+    if (typeof value !== 'string' || !/^https:\/\/rzp\.io\/(?:rzp|i|l)\/[A-Za-z0-9_-]{3,128}$/.test(value)) {
+        throw new ServiceUnavailableException('No valid Razorpay subscription link. Check the existing subscription before trying again.');
+    }
+    return value;
+}
+
 export function checkoutMode(config: ConfigService) {
     const flag = config.get<string>('SUBSCRIPTION_CHECKOUT');
     const production = config.get('NODE_ENV') === 'production';
     const approved = config.get('RAZORPAY_APPROVED_HOST') === 'app.collabo.store';
     // The host is an operator attestation after merchant review. Dashboard mode is not an activation signal.
-    const mode = (!flag || flag === 'auto') && production && approved ? 'live' : flag;
-    if (mode === 'live' && production && !approved) return null;
+    const hosted = usesHostedCheckout(config);
+    const mode = hosted || ((!flag || flag === 'auto') && production && approved) ? 'live' : flag;
+    if (mode === 'live' && production && !approved && !hosted) return null;
     if (mode === 'test' && config.get('NODE_ENV') === 'production') return null;
     if (mode !== 'live' && mode !== 'test') return null;
     if (
@@ -48,6 +64,7 @@ export async function checkoutReadiness(config: ConfigService, gateway?: Razorpa
     const basic = razorpayPlanId(config, 'BASIC', 'INR');
     const growth = razorpayPlanId(config, 'GROWTH', 'INR');
     const flags = {
+        hosted: usesHostedCheckout(config),
         host: config.get('RAZORPAY_APPROVED_HOST') === 'app.collabo.store',
         credentials: !!config.get<string>('RAZORPAY_KEY_ID')?.startsWith('rzp_live_') &&
             !!config.get('RAZORPAY_KEY_SECRET') && config.get('billing.razorpayApiBase') === 'https://api.razorpay.com',
@@ -145,7 +162,7 @@ export class WorkspaceCheckoutService {
     }
 
     async start(orgId: string, plan: BillingPlan) {
-        const { mode } = await checkoutReadiness(this.config, this.gateway);
+        const { mode, flags } = await checkoutReadiness(this.config, this.gateway);
         const planId = razorpayPlanId(this.config, plan, 'INR');
         const price = pricingPlan(plan).price?.INR;
         if (!['BASIC', 'GROWTH'].includes(plan) || !mode || !planId || !price || !this.gateway.isConfigured()) {
@@ -169,8 +186,7 @@ export class WorkspaceCheckoutService {
                 if (!org.subscriptionCheckAt || org.billingPlan !== plan || org.billingCurrency !== 'INR') {
                     throw new ConflictException('This workspace already has a subscription or an unfinished checkout.');
                 }
-                const existing = await this.check(tx, orgId, org.externalSubscriptionId, org.billingPlan);
-                return { subscriptionId: org.externalSubscriptionId, status: existing };
+                return this.check(tx, orgId, org.externalSubscriptionId, org.billingPlan);
             }
             const sub = await this.gateway.createWorkspaceSubscription(planId, orgId);
             if (!sub.id || sub.plan_id !== planId || sub.status !== 'created' || sub.quantity !== 1) {
@@ -192,9 +208,16 @@ export class WorkspaceCheckoutService {
                 },
             });
             await this.track(tx, orgId, plan, sub, Status.CREATED);
-            return { subscriptionId: sub.id, status: Status.CREATED };
+            return { subscriptionId: sub.id, status: Status.CREATED, shortUrl: sub.short_url };
         });
-        return { ...result, mode, amount, razorpayKeyId: this.gateway.getKeyId() };
+        // Commit the workspace binding even if Razorpay temporarily omits the
+        // link. A retry must resume the same subscription, never create another.
+        const { subscriptionId, status } = result;
+        if (flags.hosted) {
+            const hostedUrl = status === Status.CREATED ? hostedSubscriptionUrl(result.shortUrl) : null;
+            return { subscriptionId, status, mode, amount, hostedUrl, razorpayKeyId: null };
+        }
+        return { subscriptionId, status, mode, amount, razorpayKeyId: this.gateway.getKeyId() };
     }
 
     private async check(tx: Prisma.TransactionClient, orgId: string, id: string, plan: BillingPlan) {
@@ -222,7 +245,7 @@ export class WorkspaceCheckoutService {
                 currentPeriodEnd: sub.current_end ? new Date(sub.current_end * 1000) : null,
             },
         });
-        return status;
+        return { subscriptionId: id, status, shortUrl: sub.short_url };
     }
 
     async refresh(orgId: string, confirmation?: Confirmation, expectedId?: string) {
@@ -239,7 +262,7 @@ export class WorkspaceCheckoutService {
             }
             if (!org.subscriptionCheckAt || (org.subscriptionStatus && terminal.has(org.subscriptionStatus)))
                 return org.subscriptionStatus;
-            return this.check(tx, orgId, id, org.billingPlan);
+            return (await this.check(tx, orgId, id, org.billingPlan)).status;
         });
     }
 

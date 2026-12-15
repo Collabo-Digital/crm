@@ -7,6 +7,7 @@ import { loadScript } from "~/lib/load-script";
 import { useAuthStore } from "~/stores/auth.store";
 
 export type CheckoutFlags = {
+  hosted?: boolean;
   host: boolean;
   credentials: boolean;
   webhook: boolean;
@@ -125,8 +126,8 @@ export function TeamCheckout({ flags }: { flags: CheckoutFlags }) {
       setBusy(false);
     }
   };
-  const checklist = [
-    ["App host confirmed", flags.host],
+  const checklist: readonly [string, boolean][] = [
+    flags.hosted ? ["Razorpay-hosted checkout", true] : ["App host confirmed", flags.host],
     ["Live credentials", flags.credentials],
     ["Webhook secret", flags.webhook],
     ["Two live plan IDs", flags.planIds],
@@ -248,6 +249,8 @@ export function TeamCheckout({ flags }: { flags: CheckoutFlags }) {
         <p className="text-xs leading-relaxed text-muted-foreground">
           {flags.paused
             ? "Live checkout is paused on the server."
+            : flags.hosted
+            ? "Razorpay hosts payment authorisation. Collabo verifies payment before showing a paid subscription."
             : "After Razorpay approval and server setup, both monthly prices are checked automatically."}{" "}
           Switching the Razorpay dashboard alone has no effect. Owners must approve each new subscription.
         </p>
