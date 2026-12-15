@@ -72,7 +72,7 @@ export function useCreatePosSaleMutation() {
 export function useCollectPosPaymentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ orderId, ...data }: PosPaymentInput & { orderId: string; staffToken?: string }) =>
+    mutationFn: ({ orderId, ...data }: PosPaymentInput & { clientPaymentId: string; orderId: string; staffToken?: string }) =>
       posService.collectPayment(orderId, data),
     onSuccess: (_, { orderId }) => {
       void queryClient.invalidateQueries({ queryKey: posKeys.receipt(orderId) });

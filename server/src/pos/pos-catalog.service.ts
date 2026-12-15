@@ -1,3 +1,4 @@
+import { catalogPricesIncludeTax } from '../gst/catalog-prices-include-tax.util';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ChannelPlatform, Prisma, ProductStatus, StockLocationKind } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -21,6 +22,7 @@ export type PosProduct = {
     barcode: string | null;
     price: number;
     imageUrl: string | null;
+    gstRate: number | null;
     stockAtStore: number | null;
     trackQuantity: boolean;
     allowOversell: boolean;
@@ -44,6 +46,8 @@ const variantSelect = {
     sku: true,
     barcode: true,
     price: true,
+    taxable: true,
+    gstRate: true,
     inventoryQuantity: true,
     trackQuantity: true,
     continueSellingWhenOutOfStock: true,
@@ -52,6 +56,7 @@ const variantSelect = {
         select: {
             id: true,
             title: true,
+            gstRate: true,
             images: { orderBy: { position: 'asc' as const }, take: 1, select: { src: true } },
             channel: { select: { currency: true } },
         },
@@ -128,6 +133,7 @@ export class PosCatalogService {
             staff,
             tiles,
             gstEnabled: org.gstEnabled,
+            pricesIncludeTax: !org.gstEnabled || tax.composition || await catalogPricesIncludeTax(this.prisma, orgId),
             // A composition seller charges no GST, so the till shows no estimate of it.
             composition: tax.composition,
             storeName,
@@ -196,11 +202,14 @@ export class PosCatalogService {
             },
             select: variantSelect,
             orderBy: [{ product: { title: 'asc' } }, { position: 'asc' }],
-            take: limit + exact.length,
+            take: Math.min(200, limit * 4) + exact.length,
         });
         const seen = new Set<string>();
-        const rows = [...exact, ...rest].filter((v) => !seen.has(v.id) && seen.add(v.id)).slice(0, limit);
-        return this.toPosProducts(orgId, rows, store);
+        const rows = [...exact, ...rest].filter((v) => !seen.has(v.id) && seen.add(v.id));
+        const products = await this.toPosProducts(orgId, rows, store);
+        const exactIds = new Set(exact.map(v => v.id));
+        const rank = (p: PosProduct) => exactIds.has(p.variantId) ? 0 : p.stockAtStore == null || p.stockAtStore > 0 ? 1 : 2;
+        return products.sort((a, b) => rank(a) - rank(b)).slice(0, limit);
     }
 
     /** The product with this exact barcode, else this SKU. */
@@ -208,8 +217,11 @@ export class PosCatalogService {
         const trimmed = (code ?? '').trim();
         if (!trimmed) throw new BadRequestException('Scan or type a barcode or SKU.');
         const store = await this.resolveStore(orgId, storeId);
-        const find = (where: Prisma.ProductVariantWhereInput) =>
-            this.prisma.productVariant.findFirst({ where: { ...sellable(orgId), ...where }, select: variantSelect, orderBy: { createdAt: 'asc' } });
+        const find = async (where: Prisma.ProductVariantWhereInput) => {
+            const matches = await this.prisma.productVariant.findMany({ where: { ...sellable(orgId), ...where }, select: variantSelect, take: 2 });
+            if (matches.length > 1) throw new BadRequestException('Multiple products match this code. Search and choose the correct variant.');
+            return matches[0];
+        };
         const variant =
             (await find({ barcode: trimmed })) ??
             (await find({ sku: trimmed })) ??
@@ -293,6 +305,7 @@ export class PosCatalogService {
                 barcode: v.barcode,
                 price: prices[i] ?? round2(Number(v.price)),
                 imageUrl: v.image?.src ?? v.product.images[0]?.src ?? null,
+                gstRate: v.taxable === false ? 0 : (v.gstRate ?? v.product.gstRate) == null ? null : Number(v.gstRate ?? v.product.gstRate),
                 stockAtStore: !tracked ? null : store.warehouseId ? (stockAt.get(v.id) ?? 0) : v.inventoryQuantity,
                 trackQuantity: tracked,
                 allowOversell: oversellGlobally || v.continueSellingWhenOutOfStock === true,

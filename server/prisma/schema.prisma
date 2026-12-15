@@ -1027,6 +1027,7 @@ model Order {
   dispatchWarehouseId String?                @map("dispatch_warehouse_id")
   /// Billed at Collabo's point of sale. Kept through a Shopify push and
   /// rebadge, unlike the channel, so store reports can always find it.
+  posClientSaleId     String?                @map("pos_client_sale_id")
   posSale             Boolean                @default(false) @map("pos_sale")
   /// The store employee who billed it, when the till was unlocked with a PIN.
   posStaffId          String?                @map("pos_staff_id")
@@ -1106,6 +1107,7 @@ model Order {
   // Finding orders that still need an FX rate, and grouping totals per currency.
   @@index([organizationId, currency])
   @@index([organizationId, fulfillmentStatus])
+  @@unique([organizationId, posClientSaleId])
   @@index([organizationId, posSale, createdAt])
   @@map("orders")
 }
@@ -4165,6 +4167,7 @@ model OrderPayment {
   orderId        String           @map("order_id")
   method         PosPaymentMethod
   amount         Decimal          @db.Decimal(12, 2)
+  clientPaymentId String?         @map("client_payment_id")
   /// Cash handed over when more than the amount; the change is the difference.
   tendered       Decimal?         @db.Decimal(12, 2)
   /// UPI transaction id, or the card machine's approval code or last four digits.
@@ -4180,6 +4183,7 @@ model OrderPayment {
 
   @@index([orderId])
   @@index([organizationId, createdAt])
+  @@unique([orderId, clientPaymentId])
   @@map("order_payments")
 }
 

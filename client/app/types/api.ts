@@ -2698,6 +2698,9 @@ export interface PosReportParams {
  * not. Money is in `currency`, converted at each bill's stored rate.
  */
 export interface PosReportSummary {
+  pendingStock?: string[];
+  refunds?: number;
+  netCollections?: number;
   period: { from: string; to: string; timezone: string };
   currency: string;
   totals: {
@@ -2708,7 +2711,7 @@ export interface PosReportSummary {
     discounts: number;
     tax: number;
     itemsSold: number;
-    /** Taken against these bills, by any method. */
+    /** Gross collections by payment date, including payments on older bills. */
     paid: number;
     /** Still to collect on part-paid and unpaid bills, round-off included. */
     balanceDue: number;
@@ -5588,11 +5591,12 @@ export interface PosProduct {
   stockAtStore: number | null;
   trackQuantity: boolean;
   allowOversell: boolean;
-  /** Not in the contract yet; the GST estimate uses it when the server sends it. */
+  /** Catalogue GST estimate. The server confirms the final tax at checkout. */
   gstRate?: number | null;
 }
 
 export interface PosSetup {
+  pricesIncludeTax: boolean;
   settings: PosSettings;
   stores: PosStore[];
   warehousingEnabled: boolean;
@@ -5676,6 +5680,7 @@ export type PosSaleLineInput =
   | { custom: { title: string; unitPrice: number; gstRate?: number; hsn?: string }; quantity: number; discount?: PosDiscount };
 
 export interface PosSaleRequest {
+  quoteId?: string;
   /** Same id on a retry, so the server bills once. */
   clientSaleId: string;
   storeId?: string;
@@ -5690,6 +5695,7 @@ export interface PosSaleRequest {
 }
 
 export interface PosSaleResult {
+  stockPending?: boolean;
   orderId: string;
   orderName: string;
   total: number;
@@ -5725,6 +5731,7 @@ export interface PosBillState {
 
 /** GET /pos/receipts/:orderId, and the customer's public bill at GET /public/bills/:token. */
 export interface PosReceipt {
+  pricesIncludeTax?: boolean;
   width: 58 | 80;
   footer: string | null;
   store: {
@@ -5740,7 +5747,7 @@ export interface PosReceipt {
   };
   /** `subtitle` is the composition scheme's Rule 5(1)(f) line, when it applies. */
   document: { title: "TAX INVOICE" | "BILL OF SUPPLY" | "BILL"; subtitle: string | null };
-  order: { id: string; name: string; createdAt: string; staffName: string | null; storeName: string | null };
+  order: { id: string; name: string; closed?: string | null; createdAt: string; staffName: string | null; storeName: string | null };
   invoice: { number: string; date: string; placeOfSupply: string | null; gstType: "INTRA" | "INTER" | null } | null;
   /** `phoneShown` follows the receipt's customer-contact setting: masked, in full, or null. */
   customer: { name: string | null; phone: string | null; gstin: string | null; phoneShown: string | null } | null;

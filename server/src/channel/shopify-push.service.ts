@@ -562,7 +562,8 @@ export class ShopifyPushService {
     const stockAlreadyPushed =
       !!order.metadata &&
       typeof order.metadata === 'object' &&
-      (order.metadata as Record<string, unknown>).shopifyStockPushed === true;
+      ((order.metadata as Record<string, unknown>).shopifyStockPushed === true ||
+        (order.metadata as Record<string, unknown>).shopifyStockLocationManaged === true);
 
     const result = await this.graphql.request<OrderCreatePushResponse>(auth, ORDER_CREATE_MUTATION, {
       order: orderInput,
@@ -2028,6 +2029,61 @@ export class ShopifyPushService {
         `Inventory update failed for ${quantities.length} quantity write(s): ${err instanceof Error ? err.message : err}`,
       );
     }
+  }
+
+  /** Retry the exact location move. Never overwrite a newer online stock count. */
+  async pushPosStock(orgId: string, orderId: string, priority: Priority) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, organizationId: orgId, posSale: true, deletedAt: null },
+      select: { metadata: true, cancelledAt: true },
+    });
+    type Movement = { variantId: string; before: number; after: number };
+    type Pending = { warehouseId: string; shopifyLocationId: string; moves: Movement[] };
+    const pending = (order?.metadata as { posStockPending?: Pending } | null)?.posStockPending;
+    if (!pending || order?.cancelledAt) return;
+    const [shopify, warehouse] = await Promise.all([
+      this.findShopifyChannel(orgId),
+      this.prisma.warehouse.findFirst({
+        where: { id: pending.warehouseId, organizationId: orgId, isActive: true },
+        select: { shopifyLocationId: true },
+      }),
+    ]);
+    if (shopify?.status !== ChannelStatus.CONNECTED || warehouse?.shopifyLocationId !== pending.shopifyLocationId) {
+      throw new Error('POS stock pending. Check Shopify and location mapping.');
+    }
+    const { token, shopDomain } = await this.shopifyOAuth.getAccessToken(shopify.id);
+    const auth = { shopDomain, accessToken: token, channelId: shopify.id, priority };
+    const variants = await this.prisma.productVariant.findMany({
+      where: { id: { in: pending.moves.map(m => m.variantId) }, organizationId: orgId, product: { deletedAt: null } },
+      select: { id: true, externalId: true, inventoryItemId: true },
+    });
+    const ids = await this.resolveInventoryItemIds(auth, variants);
+    const quantities = pending.moves.map(m => {
+      const invId = ids.get(m.variantId);
+      if (!invId) throw new Error('POS stock pending. Match the variant to Shopify.');
+      return {
+        inventoryItemId: ShopifyGraphqlClient.toGid('InventoryItem', invId),
+        locationId: ShopifyGraphqlClient.toGid('Location', pending.shopifyLocationId),
+        changeFromQuantity: m.before, quantity: m.after,
+      };
+    });
+    const response = await this.graphql.request<InventorySetQuantitiesResponse>(
+      auth, `mutation PosStock($input: InventorySetQuantitiesInput!, $key: String!) {
+        inventorySetQuantities(input: $input) @idempotent(key: $key) {
+          inventoryAdjustmentGroup { createdAt }
+          userErrors { field message code }
+        }
+      }`,
+      { input: { name: 'available', reason: 'correction', quantities }, key: 'pos-stock-' + orderId },
+    );
+    const result = response.inventorySetQuantities;
+    if (!result?.inventoryAdjustmentGroup || result.userErrors.length) {
+      throw new Error('POS stock pending. Reconcile Shopify quantities before retrying. ' +
+        (result?.userErrors ?? []).map(e => e.message).join(', '));
+    }
+    await mergeJsonMetadata(this.prisma, 'orders', orderId, orgId, {
+      posStockPending: null, shopifyStockPushed: true, posStockConfirmedAt: result.inventoryAdjustmentGroup.createdAt,
+    }, Prisma.sql`AND "cancelled_at" IS NULL`);
   }
 
   private async sendInventoryQuantities(

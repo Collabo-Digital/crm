@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { Camera, Loader2, PackageSearch, Plus, ScanBarcode, Search, X } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { useDebounced } from "~/hooks/use-debounced";
@@ -8,6 +8,7 @@ import { cn, formatCurrency } from "~/lib/utils";
 import type { PosProduct } from "~/types/api";
 
 export interface ScanNotice {
+  search?: string;
   ok: boolean;
   text: string;
   /** Changes on every scan, so the same message twice still flashes. */
@@ -51,6 +52,7 @@ export function ProductFinder({
   emptyHint: ReactNode;
 }) {
   const [query, setQuery] = useState("");
+  useEffect(() => { if (notice?.search) setQuery(notice.search); }, [notice]);
   const debounced = useDebounced(query, 200);
   const results = usePosProducts(debounced, storeId);
   const burst = useMemo(createBurstTracker, []);
@@ -106,6 +108,7 @@ export function ProductFinder({
                 setQuery("");
                 onScan(code);
               } else if (rows[0] && canSell && debounced === query && !results.isPlaceholderData) {
+                if (rows.filter(p => p.barcode === typed || p.sku === typed).length > 1) return;
                 add(rows[0]);
               } else if (/\d/.test(typed) && !/\s/.test(typed)) {
                 // A typed SKU or barcode the search has not caught up with.

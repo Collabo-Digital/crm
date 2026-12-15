@@ -245,7 +245,7 @@ describe('PosSaleService.createSale — amount to pay and payment status', () =>
         const settled = call()[3].settle(1049.6);
         expect(settled).toEqual({
             financialStatus: OrderFinancialStatus.PAID,
-            metadata: { paymentMethod: 'CASH', pos: { storeId: 'wh_main', roundOff: 0.4, clientSaleId: CLIENT_SALE_ID } },
+            metadata: { paymentMethod: 'CASH', pos: { storeId: 'wh_main', roundOff: 0.4, clientSaleId: CLIENT_SALE_ID, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) } },
         });
     });
 

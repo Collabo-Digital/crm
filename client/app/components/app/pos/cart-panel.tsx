@@ -150,7 +150,7 @@ export function CartPanel({
           {totals.lineDiscounts + totals.cartDiscount > 0 && <Row label="Discounts" value={`−${inr(totals.lineDiscounts + totals.cartDiscount)}`} />}
           {gstEnabled && lines.length > 0 && (
             <Row
-              label="GST included"
+              label="GST"
               hint={totals.gstEstimate == null ? undefined : "estimate"}
               value={totals.gstEstimate == null ? <span className="text-caption text-muted-foreground">Worked out on the bill</span> : inr(totals.gstEstimate)}
               muted

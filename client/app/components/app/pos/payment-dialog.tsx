@@ -38,6 +38,8 @@ export function PaymentDialog({
   onOpenChange,
   mode,
   due,
+  tax,
+  roundOff,
   billRef,
   upi,
   canManage,
@@ -51,6 +53,8 @@ export function PaymentDialog({
   mode: "sale" | "collect";
   /** The payable for a sale, or the balance still due. */
   due: number;
+  tax?: number;
+  roundOff?: number;
   billRef: string;
   upi: { upiId: string; payeeName: string } | null;
   canManage: boolean;
@@ -107,6 +111,7 @@ export function PaymentDialog({
 
   const take = () => {
     if (!canTake) return;
+    if (method === "UPI" && !window.confirm("Confirm " + inr(applied) + " reached the shop’s bank or UPI app. A QR scan alone does not confirm payment.")) return;
     add(
       method === "CASH"
         ? { method, amount: applied, tendered: round2(entered) }
@@ -138,6 +143,7 @@ export function PaymentDialog({
       />
 
       <PosScreenBody className="space-y-4">
+        {tax != null && <p className="text-caption">Final bill {inr(due)} · GST {inr(tax)}{roundOff ? " · Rounding " + inr(roundOff) : ""}</p>}
         {confirmingBalance ? (
           <div className="space-y-3">
             <p className="rounded-xl bg-warning-subtle px-4 py-3 text-body text-warning-strong">
@@ -359,9 +365,9 @@ export function PaymentDialog({
             </Button>
           </div>
         ) : settled ? (
-          <Button type="button" variant="accent" className="h-12 w-full text-section" disabled={submitting || !error} onClick={() => onSubmit(payments)}>
+          <Button type="button" variant="accent" className="h-12 w-full text-section" disabled={submitting || (!error && due > 0)} onClick={() => onSubmit(payments)}>
             {submitting && <Loader2 className="animate-spin" />}
-            {submitting ? "Saving the sale…" : "Try again"}
+            {submitting ? "Saving the sale…" : due === 0 ? "Finish ₹0 sale" : "Try again"}
           </Button>
         ) : (
           <>

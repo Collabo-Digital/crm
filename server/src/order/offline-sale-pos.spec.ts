@@ -100,7 +100,7 @@ describe('createOfflineOrder — without the point-of-sale extras', () => {
         expect(data.financialStatus).toBe(OrderFinancialStatus.PAID);
         // A workspace with stock locations: the sale left its default location,
         // which settles Shopify's stock itself, so the order never decrements it.
-        expect(data.metadata).toEqual({ source: 'offline', paymentMethod: 'CASH', createdByUserId: USER, shopifyStockPushed: true });
+        expect(data.metadata).toEqual({ source: 'offline', paymentMethod: 'CASH', createdByUserId: USER, shopifyStockLocationManaged: true });
         expect(tx.orderTimelineEvent.create.mock.calls[0][0].data.message).toBe('Offline order created (CASH)');
     });
 
@@ -181,14 +181,14 @@ describe('createOfflineOrder — a point-of-sale bill', () => {
             metadata: { paymentMethod: 'UPI', pos: { storeId: 'wh_1', roundOff: 0, clientSaleId: 'c1' } },
         }));
         await service.createOfflineOrder(ORG, USER, sale(), { pos: { staffId: 'st_1' }, settle });
-        expect(settle).toHaveBeenCalledWith(1000);
+        expect(settle).toHaveBeenCalledWith(1000, 0, false, [expect.objectContaining({ quantity: 1, unitPrice: 1000, taxAmount: 0 })]);
         const data = tx.order.create.mock.calls[0][0].data;
         expect(data).toMatchObject({ posSale: true, posStaffId: 'st_1', financialStatus: OrderFinancialStatus.PARTIALLY_PAID });
         expect(data.metadata).toEqual({
             source: 'offline',
             paymentMethod: 'UPI',
             createdByUserId: USER,
-            shopifyStockPushed: true,
+            shopifyStockLocationManaged: true,
             pos: { storeId: 'wh_1', roundOff: 0, clientSaleId: 'c1' },
         });
         expect(tx.orderTimelineEvent.create.mock.calls[0][0].data.message).toBe('Billed at the point of sale');

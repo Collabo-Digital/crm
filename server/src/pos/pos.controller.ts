@@ -107,10 +107,22 @@ export class PosController {
         return this.catalog.customers(user.orgId!, search);
     }
 
+    @Post('quote')
+    @Roles(...ORG_OPERATORS)
+    quote(@CurrentUser() user: JwtPayload, @Body() body: unknown) {
+        return this.sales.quote(user.orgId!, user.sub, parsePosBody(SaleSchema, body, 'quote'));
+    }
+
     @Post('sales')
     @Roles(...ORG_OPERATORS)
     createSale(@CurrentUser() user: JwtPayload, @Body() body: unknown) {
         return this.sales.createSale(user.orgId!, user.sub, parsePosBody(SaleSchema, body, 'sale'));
+    }
+
+    @Get('sales/:orderId')
+    @Roles(...ORG_OPERATORS)
+    async sale(@CurrentUser() user: JwtPayload, @Param('orderId') orderId: string) {
+        return this.sales.recall(user.orgId!, orderId);
     }
 
     @Post('sales/:orderId/payments')

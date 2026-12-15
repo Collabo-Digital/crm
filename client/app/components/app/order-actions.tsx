@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router";
 import { useId, useState } from "react";
 import {
   ChevronDown,
@@ -98,6 +99,8 @@ export function useOrderActionGates(order: OrderDetail | undefined) {
     !!order &&
     canManage &&
     order.financialStatus !== "PAID" &&
+    !order.cancelledAt &&
+    order.financialStatus !== "PARTIALLY_REFUNDED" &&
     order.financialStatus !== "REFUNDED" &&
     order.financialStatus !== "VOIDED";
   const canCapture =
@@ -228,6 +231,7 @@ export function OrderActionsMenu({ order }: { order: OrderDetail }) {
   // conditional `dialog === ...` blocks, which crashed React with
   // "Rendered more hooks than during the previous render" the first time
   // any action was opened.
+  const navigateToTill = useNavigate();
   const markPaidMutation = useMarkOrderPaidMutation(order.id);
   const closeMutation = useCloseOrderMutation(order.id);
   const openMutation = useOpenOrderMutation(order.id);
@@ -264,9 +268,9 @@ export function OrderActionsMenu({ order }: { order: OrderDetail }) {
               line items card only, so there is one way to fulfil. */}
 
           {canMarkPaid && (
-            <DropdownMenuItem onSelect={() => setDialog("markPaid")}>
+            <DropdownMenuItem onSelect={() => order.posSale ? navigateToTill("/orders/pos?collect=" + encodeURIComponent(order.id)) : setDialog("markPaid")}>
               <CheckCircle2 className="size-3.5" />
-              Mark as paid
+              {order.posSale ? "Collect POS balance" : "Mark as paid"}
             </DropdownMenuItem>
           )}
 
@@ -496,11 +500,11 @@ export function CancelOrderDialog({
           <CheckboxRow
             checked={refund}
             onChange={setRefund}
-            label="Issue refund"
+            label={order.posSale && !isShopify ? "Record refund and credit the bill" : "Issue refund"}
             help={
             isShopify
               ? "Asks Shopify to refund the payment as part of the cancellation."
-              : "Marks the order as refunded. No money moves — manual orders have no payment to reverse."
+              : order.posSale ? "Return the collected money separately. This records the refund and credits the issued invoice." : "Records the refund only. Return the money separately."
           }
           />
           <CheckboxRow

@@ -295,17 +295,18 @@ function Receipt({
       <p>{itemCount(r.lines)}</p>
       <Pair left="Subtotal" right={rollAmount(r.totals.subtotal)} />
       {r.totals.discount > 0 && <Pair left="Less discount" right={rollAmount(-r.totals.discount)} />}
+      {taxed && r.pricesIncludeTax === false && <Pair left="GST" right={rollAmount(r.totals.cgst + r.totals.sgst + r.totals.igst)} />}
       {r.totals.roundOff !== 0 && (
         <Pair left="Round off" right={`${r.totals.roundOff > 0 ? "+" : "−"}${rollAmount(Math.abs(r.totals.roundOff))}`} />
       )}
       <div className="mt-1 border-y-2 border-black py-0.5 font-bold" style={{ fontSize: size.net }}>
-        <Pair left="NET PAYABLE" right={inr(r.totals.payable)} />
+        <Pair left={r.order.closed ? "ORIGINAL TOTAL" : "NET PAYABLE"} right={inr(r.totals.payable)} />
       </div>
-      {taxed && <p className="mt-0.5 text-center">Prices include GST.{r.gstSummary.length > 0 && " GST details below."}</p>}
+      {taxed && <p className="mt-0.5 text-center">{r.pricesIncludeTax === false ? "GST added to item prices." : "Prices include GST."}{r.gstSummary.length > 0 && " GST details below."}</p>}
 
       <Rule />
       {r.payments.length === 0 ? (
-        <p>Not paid yet.</p>
+        <p>{r.order.closed ? "No payment recorded." : "Not paid yet."}</p>
       ) : (
         r.payments.map((p, i) => (
           <div key={i}>
@@ -319,6 +320,7 @@ function Receipt({
           </div>
         ))
       )}
+      {r.order.closed && <p className="text-center font-bold">{r.order.closed} · No payment due</p>}
       {r.balanceDue > 0 && (
         <div className="mt-1 border-2 border-black px-1 py-0.5 font-bold" style={{ fontSize: size.net }}>
           <Pair left="BALANCE DUE" right={inr(r.balanceDue)} />

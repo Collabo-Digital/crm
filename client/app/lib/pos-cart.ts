@@ -82,13 +82,12 @@ export interface PosTotals {
   payable: number;
 }
 
-export function cartTotals(lines: PosCartLine[], cartDiscount: PosDiscount | null, roundOff: boolean): PosTotals {
+export function cartTotals(lines: PosCartLine[], cartDiscount: PosDiscount | null, roundOff: boolean, pricesIncludeTax = true): PosTotals {
   const subtotal = round2(lines.reduce((s, l) => s + lineGross(l), 0));
   const lineDiscounts = round2(lines.reduce((s, l) => s + lineDiscount(l), 0));
   const afterLines = round2(subtotal - lineDiscounts);
   const cartOff = discountAmount(cartDiscount, afterLines);
-  const total = round2(afterLines - cartOff);
-  const payable = roundOff ? Math.round(total) : total;
+  const netTotal = round2(afterLines - cartOff);
 
   let gstEstimate: number | null = lines.length ? 0 : null;
   for (const line of lines) {
@@ -99,9 +98,11 @@ export function cartTotals(lines: PosCartLine[], cartDiscount: PosDiscount | nul
     const net = lineNet(line);
     const share = afterLines > 0 ? (net / afterLines) * cartOff : 0;
     const amount = net - share;
-    gstEstimate += amount - (amount * 100) / (100 + line.gstRate);
+    gstEstimate += pricesIncludeTax ? amount - (amount * 100) / (100 + line.gstRate) : round2(amount * line.gstRate / 100);
   }
 
+  const total = round2(netTotal + (pricesIncludeTax ? 0 : gstEstimate ?? 0));
+  const payable = roundOff ? Math.round(total) : total;
   return {
     items: lines.reduce((s, l) => s + l.quantity, 0),
     subtotal,
@@ -145,10 +146,17 @@ export function approvalNeeded(lines: PosCartLine[], cartDiscount: PosDiscount |
 
   const limit = settings.discountApprovalPercent;
   if (limit != null && totals.subtotal > 0) {
-    const linePercents = lines.map((l) => (lineGross(l) > 0 ? (lineDiscount(l) / lineGross(l)) * 100 : 0));
+    const base = round2(totals.subtotal - totals.lineDiscounts);
+    const last = lines.map((l) => lineNet(l) > 0).lastIndexOf(true);
+    let left = totals.cartDiscount;
+    const linePercents = lines.map((l, i) => {
+      const share = i === last ? left : base > 0 ? Math.floor((totals.cartDiscount * lineNet(l) / base + 1e-9) * 100) / 100 : 0;
+      left = round2(left - share);
+      return lineGross(l) > 0 ? (round2(lineDiscount(l) + share) / lineGross(l)) * 100 : 0;
+    });
     const discounts = totals.lineDiscounts + totals.cartDiscount;
     const percent = Math.max((discounts / totals.subtotal) * 100, ...linePercents);
-    if (percent > limit + 0.001) {
+    if (percent > limit + 1e-9) {
       return {
         reason: "discount",
         amount: round2(discounts),
