@@ -7,6 +7,7 @@ import {
   Scripts,
   ScrollRestoration,
   useLocation,
+  useMatches,
   useNavigate,
 } from "react-router";
 
@@ -76,17 +77,21 @@ function ThemeInit() {
 function LogoutRedirect() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  // A logout in another tab also updates this tab. Keep public pages, shared
+  // bills and tracking links readable without a session. Private routes still
+  // have their own auth guards as well as this end-of-session redirect.
+  const publicPage = useMatches().some(({ id }) => id === "routes/home" || id.startsWith("routes/public/"));
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const prevAuth = useRef(isAuthenticated);
 
   useEffect(() => {
     // Auth pages are already for signed-out visitors: signing out on the
     // invite page keeps it open, to accept as the invitee.
-    if (prevAuth.current && !isAuthenticated && !pathname.startsWith("/auth/")) {
+    if (prevAuth.current && !isAuthenticated && !publicPage && !pathname.startsWith("/auth/")) {
       navigate(loginPath(useAuthStore.getState().returnTo), { replace: true });
     }
     prevAuth.current = isAuthenticated;
-  }, [isAuthenticated, navigate, pathname]);
+  }, [isAuthenticated, navigate, pathname, publicPage]);
 
   return null;
 }

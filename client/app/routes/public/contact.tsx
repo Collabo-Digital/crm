@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { LEGAL_ENTITY, LegalPage, LegalSection, SupportEmail } from "~/components/app/legal-page";
-import { supportEmailLink } from "~/lib/support";
+import { supportEmailLink, supportWhatsAppLink } from "~/lib/support";
 
 export function meta() {
   return [{ title: "Contact Collabo | Sales and billing support" }];
@@ -13,6 +13,9 @@ export default function Contact() {
       <LegalSection title="Sales and product support">
         <p>Email <SupportEmail /> to ask about a <Link to="/pricing">plan</Link>, a demo or help with your store.</p>
         <p><a href={supportEmailLink("Collabo product demo")}>Request a product demo</a></p>
+        {supportWhatsAppLink && <p><a href={supportWhatsAppLink} target="_blank" rel="noopener noreferrer">
+          Contact Collabo on WhatsApp (+{supportWhatsAppLink.split("/").pop()})
+        </a></p>}
       </LegalSection>
       <LegalSection title="Billing support">
         <p>For a charge you do not recognise, missing activation or a failed payment, contact us from your registered
