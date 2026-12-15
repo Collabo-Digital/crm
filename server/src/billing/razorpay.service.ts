@@ -18,6 +18,7 @@ interface RazorpayCustomer {
 
 export interface RazorpaySubscription {
     paid_count?: number;
+    charge_at?: number | null;
     quantity?: number;
     customer_id?: string | null;
     id: string;
@@ -29,6 +30,29 @@ export interface RazorpaySubscription {
     payment_method?: string | null;
     customer_email?: string | null;
     customer_contact?: string | null;
+}
+
+export interface SubscriptionInvoice {
+    id: string;
+    subscription_id: string;
+    order_id: string;
+    payment_id: string | null;
+    status: string;
+    currency: string;
+    amount: number;
+    amount_paid: number;
+    paid_at: number;
+}
+
+export interface CapturedPayment {
+    id: string;
+    order_id: string;
+    invoice_id?: string | null;
+    amount: number;
+    amount_refunded: number;
+    currency: string;
+    captured: boolean;
+    status: string;
 }
 
 export interface RazorpayAddon {
@@ -112,6 +136,16 @@ export class RazorpayService implements OnModuleInit {
                 fail_existing: 0,
             }) as unknown as Promise<RazorpayCustomer>,
         );
+    }
+
+    subscriptionInvoices(id: string, skip: number) {
+        return this.rest<{ items: SubscriptionInvoice[] }>(
+            'GET', '/v1/invoices?subscription_id=' + encodeURIComponent(id) + '&count=100&skip=' + skip,
+        );
+    }
+
+    subscriptionPayment(id: string) {
+        return this.rest<CapturedPayment>('GET', '/v1/payments/' + encodeURIComponent(id));
     }
 
     async fetchMonthlyPlan(id: string) {

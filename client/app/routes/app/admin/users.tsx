@@ -1,4 +1,5 @@
-import { useNavigate } from "react-router";
+import { Collections } from "./collections";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { ShieldCheck, Users } from "lucide-react";
 import { useAdminUsers } from "~/hooks/use-admin-queries";
 import { useListUrlState } from "~/hooks/use-list-url-state";
@@ -105,6 +106,7 @@ const COLUMNS: ColumnDef<AdminUserListItem>[] = [
  */
 export default function AdminUsersPage() {
     const { user, impersonatedBy } = useAuthStore();
+    const [params] = useSearchParams();
     const navigate = useNavigate();
 
     if (!user?.isSuperAdmin || impersonatedBy) {
@@ -118,7 +120,7 @@ export default function AdminUsersPage() {
         );
     }
 
-    return <AdminUsersList />;
+    return params.get("panel") === "collections" ? <Collections /> : <AdminUsersList />;
 }
 
 function AdminUsersList() {
@@ -142,6 +144,7 @@ function AdminUsersList() {
                 {data && (
                     <span className="text-sm text-gray-500">({data.meta.total} total)</span>
                 )}
+                <Link to="/admin/users?panel=collections" className="ml-auto rounded-lg bg-[#084734] px-3 py-2 text-sm font-medium text-white">Collections</Link>
             </header>
 
             <DataTable

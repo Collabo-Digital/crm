@@ -38,6 +38,8 @@ describe('BillingService.applyPendingSubscriptionToOrg', () => {
 describe('BillingService.cancelOrganizationSubscription', () => {
     function build(org: Record<string, unknown> | null, remoteStatus = 'active') {
         const prisma = {
+            $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
+            billingContract: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
             organization: { findUnique: jest.fn().mockResolvedValue(org), update: jest.fn().mockResolvedValue(undefined) },
         };
         const razorpay = {
@@ -53,7 +55,7 @@ describe('BillingService.cancelOrganizationSubscription', () => {
         const { service, prisma, razorpay } = build({ externalSubscriptionId: 'sub_1', subscriptionStatus: SubscriptionStatus.ACTIVE });
         await service.cancelOrganizationSubscription('org_1');
         expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_1');
-        expect(prisma.organization.update).toHaveBeenCalledWith({ where: { id: 'org_1' }, data: { subscriptionStatus: 'CANCELLED' } });
+        expect(prisma.organization.update).toHaveBeenCalledWith({ where: { id: 'org_1', externalSubscriptionId: 'sub_1' }, data: { subscriptionStatus: 'CANCELLED', subscriptionCheckAt: null } });
     });
 
     it('does nothing for a workspace with no subscription or one already ended', async () => {
