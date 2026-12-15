@@ -313,6 +313,7 @@ model ImpersonationLog {
 }
 
 model Organization {
+  subscriptionRequest    SubscriptionRequest?
   id                     String              @id @default(cuid())
   name                   String // "Acme Store" or "John's Workspace"
   slug                   String              @unique // URL-safe: "acme-store"
@@ -4213,4 +4214,60 @@ model PosActivity {
 
   @@index([organizationId, createdAt])
   @@map("pos_activities")
+}
+
+/// Owner-initiated requests only. Changing a request can never activate a plan.
+model SubscriptionRequest {
+  id             String   @id @default(cuid())
+  organizationId String   @unique @map("organization_id")
+  requestedBy    String   @map("requested_by")
+  plan           BillingPlan
+  status         String   @default("NEW")
+  revision       Int      @default(1)
+  handledBy      String?  @map("handled_by")
+  requestedAt    DateTime @default(now()) @map("requested_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([status, requestedAt])
+  @@map("subscription_requests")
+}
+
+/// One row per Razorpay subscription, including replaced subscriptions.
+/// Retain the original workspace reference for refunds even after closure.
+model BillingContract {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  mode           String
+  plan           BillingPlan
+  planId         String   @map("plan_id")
+  status         SubscriptionStatus
+  paidCycles     Int      @default(0) @map("paid_cycles")
+  nextCharge     DateTime? @map("next_charge")
+  syncAt         DateTime? @default(now()) @map("sync_at")
+  syncedAt       DateTime? @map("synced_at")
+  failures       Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  payments       SubscriptionPayment[]
+
+  @@index([organizationId, createdAt])
+  @@index([mode, syncAt])
+  @@map("billing_contracts")
+}
+
+/// Amounts are paise. An invoice and a payment can each be counted only once.
+model SubscriptionPayment {
+  id             String   @id
+  invoiceId      String   @unique @map("invoice_id")
+  contractId     String   @map("contract_id")
+  amount         Int
+  refunded       Int      @default(0)
+  paidAt         DateTime @map("paid_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  contract       BillingContract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+
+  @@index([contractId, paidAt])
+  @@index([paidAt])
+  @@map("subscription_payments")
 }

@@ -186,8 +186,7 @@ export class BillingService {
         const subscriptionId = org?.externalSubscriptionId;
         if (!subscriptionId || (org.subscriptionStatus && ENDED_SUBSCRIPTION.includes(org.subscriptionStatus))) return;
         if (!this.razorpay.isConfigured()) {
-            this.logger.error(`Org ${orgId} is being deleted with subscription ${subscriptionId}, but Razorpay is not configured to cancel it`);
-            return;
+            throw new ServiceUnavailableException('Billing is unavailable. Cancel the subscription before deleting this workspace.');
         }
         try {
             const sub = await this.razorpay.fetchSubscription(subscriptionId);
@@ -200,10 +199,16 @@ export class BillingService {
                 'Your Collabo subscription could not be cancelled with Razorpay just now, so the workspace was not deleted. Try again in a few minutes.',
             );
         }
-        await this.prisma.organization.update({
-            where: { id: orgId },
-            data: { subscriptionStatus: SubscriptionStatus.CANCELLED },
-        });
+        await this.prisma.$transaction([
+            this.prisma.organization.update({
+                where: { id: orgId, externalSubscriptionId: subscriptionId },
+                data: { subscriptionStatus: SubscriptionStatus.CANCELLED, subscriptionCheckAt: null },
+            }),
+            this.prisma.billingContract.updateMany({
+                where: { id: subscriptionId, organizationId: orgId },
+                data: { status: SubscriptionStatus.CANCELLED, nextCharge: null, syncAt: new Date() },
+            }),
+        ]);
     }
 
     /** Idempotent webhook event handler. Safe to call with duplicate events. */

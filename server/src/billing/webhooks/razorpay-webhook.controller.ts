@@ -12,6 +12,7 @@ import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { Public } from '../../auth/decorators/public.decorator';
+import { SubscriptionLedger } from '../subscription-ledger';
 import { WorkspaceCheckoutService } from '../workspace-checkout.service';
 import { BillingService } from '../billing.service';
 import { RazorpayService } from '../razorpay.service';
@@ -31,6 +32,7 @@ export class RazorpayWebhookController {
         private readonly razorpay: RazorpayService,
         private readonly billing: BillingService,
         private readonly workspace: WorkspaceCheckoutService,
+        private readonly ledger?: SubscriptionLedger,
     ) {}
 
     @Public()
@@ -62,8 +64,15 @@ export class RazorpayWebhookController {
         try {
             const payload = body.payload as {
                 subscription?: { entity?: { id?: string } };
+                refund?: { entity?: { payment_id?: string } };
+                payment?: { entity?: { id?: string } };
                 invoice?: { entity?: { subscription_id?: string } };
             };
+            if (body.event === 'payment.refunded' || body.event === 'refund.processed') {
+                const payment = payload.refund?.entity?.payment_id ?? payload.payment?.entity?.id;
+                if (payment && /^pay_[A-Za-z0-9]+$/.test(payment)) await this.ledger?.refund(payment);
+                return { received: true };
+            }
             const id = body.event.startsWith('subscription.')
                 ? payload?.subscription?.entity?.id
                 : body.event === 'invoice.paid'

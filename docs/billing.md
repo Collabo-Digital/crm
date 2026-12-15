@@ -88,7 +88,8 @@ subscriptions. Existing purchases and pending-status lookups are retained.
 3. Register a dedicated signed webhook on the corresponding API host at
    `/api/v1/webhooks/razorpay`. Subscribe to subscription lifecycle events
    (authenticated, activated, charged, pending, halted, paused, resumed,
-   cancelled and completed), `invoice.paid` and `payment_link.paid`. Use
+   cancelled and completed), `invoice.paid`, `payment_link.paid`, `refund.processed`
+   and `payment.refunded`. Use
    the identical webhook secret. Never reuse a merchant's integration secret.
 4. Set `SUBSCRIPTION_CHECKOUT=test` on staging. Check both prices, dismiss
    and resume, duplicate clicks, payment confirmation, renewal failure,
@@ -112,3 +113,22 @@ need the subscriber's approval each month. Check with Razorpay.
 which plays both a merchant's Razorpay account and Collabo's (subscriptions,
 add-ons and payment links), with the local test keys in `local-m3.env` and
 `BILLING_USAGE_POLL_SECONDS=2`.
+
+## Subscription collections
+
+In Settings → Billing, verified owners can request a plan while checkout
+is off. Requests never start a charge or grant access. Once checkout opens,
+the owner must agree to the price and complete Razorpay authorisation.
+
+Super Admin → Users → Collections requires an active verified admin with
+an email in SUPER_ADMIN_EMAILS. Impersonation is blocked. Marking a request
+contacted or closed only records follow-up. Verify queued subscriptions in
+Needs attention. Reconciliation reads Razorpay and never retries a charge.
+
+The job matches paid INR invoices to captured payments and records one
+entry per payment and invoice. It retries incomplete reads with backoff.
+Only live workspace contracts appear in the totals. The monthly figure is
+gross captures by paid date in India. The lifetime figure subtracts refunds.
+Compare settlement, fees and separate usage links directly in Razorpay.
+The page CSV estimates GST for review. It cannot replace a tax invoice,
+credit note or return. Confirm the app hostname with Razorpay before launch.

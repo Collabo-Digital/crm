@@ -18,6 +18,7 @@ const terminal = new Set<Status>([Status.CANCELLED, Status.EXPIRED, Status.COMPL
 
 export function checkoutMode(config: ConfigService) {
     const mode = config.get<string>('SUBSCRIPTION_CHECKOUT');
+    if (mode === 'test' && config.get('NODE_ENV') === 'production') return null;
     if (mode !== 'live' && mode !== 'test') return null;
     if (
         !config.get<string>('RAZORPAY_KEY_ID')?.startsWith('rzp_' + mode + '_') ||
@@ -73,6 +74,36 @@ export class WorkspaceCheckoutService {
         );
     }
 
+    // The binding is written under the same workspace lock as the subscription.
+    // Never reassign a payment to another workspace or between gateway modes.
+    private async track(tx: Prisma.TransactionClient, orgId: string, plan: BillingPlan,
+        sub: RazorpaySubscription, status: Status) {
+        const key = this.gateway.getKeyId();
+        const mode = key?.startsWith('rzp_live_') ? 'live' : key?.startsWith('rzp_test_') ? 'test' : null;
+        if (!mode || (mode === 'test' && this.config.get('NODE_ENV') === 'production')) {
+            throw new ServiceUnavailableException('Invalid billing environment');
+        }
+        const data = {
+            status, paidCycles: sub.paid_count ?? 0,
+            nextCharge: !terminal.has(status) && sub.charge_at ? new Date(sub.charge_at * 1000) : null,
+            syncAt: new Date(),
+        };
+        const row = await tx.billingContract.upsert({
+            where: { id: sub.id },
+            create: { ...data, id: sub.id, planId: sub.plan_id, organizationId: orgId, plan, mode },
+            update: data,
+        });
+        if (row.mode !== mode || row.organizationId !== orgId || row.planId !== sub.plan_id || row.plan !== plan) {
+            throw new ConflictException('Subscription binding changed.');
+        }
+        if (mode === 'live' && status === Status.ACTIVE) {
+            await tx.subscriptionRequest.updateMany({
+                where: { organizationId: orgId, status: { in: ['NEW','CONTACTED'] } },
+                data: { status: 'CONVERTED', revision: { increment: 1 } },
+            });
+        }
+    }
+
     async start(orgId: string, plan: BillingPlan) {
         const mode = checkoutMode(this.config);
         const planId = razorpayPlanId(this.config, plan, 'INR');
@@ -126,6 +157,7 @@ export class WorkspaceCheckoutService {
                     subscriptionCheckAt: new Date(Date.now() + 300000),
                 },
             });
+            await this.track(tx, orgId, plan, sub, Status.CREATED);
             return { subscriptionId: sub.id, status: Status.CREATED };
         });
         return { ...result, mode, amount, razorpayKeyId: this.gateway.getKeyId() };
@@ -137,6 +169,7 @@ export class WorkspaceCheckoutService {
             throw new ConflictException('Subscription details do not match this workspace.');
         }
         const status = currentStatus(sub);
+        await this.track(tx, orgId, plan, sub, status);
         // Monthly counters have no day-level breakdown. Start charging extras
         // only for full months after the first confirmed payment.
         if (status === Status.ACTIVE) {
@@ -183,7 +216,10 @@ export class WorkspaceCheckoutService {
             select: { id: true, subscriptionCheckAt: true, subscriptionStatus: true, deletedAt: true },
         });
         if (!org) return false;
-        if (org.deletedAt || (org.subscriptionStatus && terminal.has(org.subscriptionStatus))) return true;
+        if (org.deletedAt || (org.subscriptionStatus && terminal.has(org.subscriptionStatus))) {
+            await this.db.billingContract.updateMany({ where: { id }, data: { syncAt: new Date() } });
+            return true;
+        }
         if (!org.subscriptionCheckAt) return false;
         await this.refresh(org.id, undefined, id);
         return true;
