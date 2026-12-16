@@ -92,6 +92,7 @@ export interface PricingPlan {
   price: Money | null;
   highlighted?: boolean;
   selfServe: boolean;
+  messages?: PlanAllowance;
   conversations: PlanAllowance;
   members: PlanAllowance;
   callingMinutes: PlanAllowance;
@@ -111,6 +112,7 @@ export interface BillingPlansResponse {
 
 /** What an organization used in a month. */
 export interface BillingUsage {
+  messages?: number;
   conversations: number;
   callingMinutes: number;
   members: number;
@@ -445,6 +447,7 @@ export interface UpdateUserRequest {
 
 /** The shape the backend returns for organization CRUD endpoints. */
 export interface OrgResponse {
+  activation?: "setup" | "payment" | "ready";
   id: string;
   name: string;
   slug: string;
@@ -544,6 +547,7 @@ export interface OnboardingBusinessProfile {
 /** GET and PATCH /organizations/:orgId/onboarding. Owner only. */
 export interface OnboardingState {
   status: Organization["onboardingStatus"];
+  requiresPayment?: boolean;
   audience: OnboardingAudience;
   progress: {
     currentStep: OnboardingServerStep;

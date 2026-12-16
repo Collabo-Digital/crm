@@ -62,14 +62,14 @@ describe('UsageBillingService', () => {
         expect(usage.usage).toHaveBeenCalledWith('org_1', '2026-10');
         expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', {
             name: 'Collabo usage, October 2026',
-            amount: 363_534,
+            amount: 240_130,
             currency: 'INR',
-            description: '1,234 conversations over the plan, 100 calling minutes over the plan, 2 extra team members, 1 Instagram account, GST 18%. Ref collabo-usage-bill_1',
+            description: '100 calling minutes over the plan, 2 extra team members, GST 18%. Ref collabo-usage-bill_1',
         });
         expect(razorpay.addonsSince).not.toHaveBeenCalled();
         expect(finalUpdate()).toEqual({ status: UsageBillStatus.ADDED, externalId: 'ao_1', note: null });
         // The priced usage is saved before Razorpay is called.
-        expect(prisma.usageBill.update.mock.calls[0][0].data).toMatchObject({ plan: 'BASIC', currency: 'INR', subtotal: 308_080, tax: 55_454, total: 363_534 });
+        expect(prisma.usageBill.update.mock.calls[0][0].data).toMatchObject({ plan: 'BASIC', currency: 'INR', subtotal: 203_500, tax: 36_630, total: 240_130 });
     });
 
     it('emails a payment link when the subscription is paid by UPI', async () => {
@@ -78,7 +78,7 @@ describe('UsageBillingService', () => {
 
         expect(razorpay.addAddon).not.toHaveBeenCalled();
         expect(razorpay.createPaymentLink).toHaveBeenCalledWith(expect.objectContaining({
-            amount: 363_534,
+            amount: 240_130,
             currency: 'INR',
             reference_id: 'collabo-usage-bill_1',
             customer: { name: 'Acme', email: 'payer@acme.test', contact: '+919800000000' },
@@ -90,7 +90,7 @@ describe('UsageBillingService', () => {
     it('bills a dollar subscription in cents, without GST', async () => {
         subscription({ plan_id: 'plan_basicUSD' });
         await service.tick(NOW);
-        expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', expect.objectContaining({ amount: 3_735, currency: 'USD' }));
+        expect(razorpay.addAddon).toHaveBeenCalledWith('sub_1', expect.objectContaining({ amount: 2_440, currency: 'USD' }));
     });
 
     it('never charges usage to a subscription on another plan, such as an earlier price', async () => {
@@ -110,10 +110,10 @@ describe('UsageBillingService', () => {
 
     it('charges nothing under ₹1', async () => {
         subscription({});
-        usage.usage.mockResolvedValue({ conversations: 5_001, callingMinutes: 0, members: 1, instagramAccounts: 0 });
+        usage.usage.mockResolvedValue({ conversations: 5_001, callingMinutes: 1_001, members: 1, instagramAccounts: 0 });
         await service.tick(NOW);
         expect(razorpay.addAddon).not.toHaveBeenCalled();
-        expect(finalUpdate()).toMatchObject({ status: UsageBillStatus.NOTHING_DUE, total: 24 });
+        expect(finalUpdate()).toMatchObject({ status: UsageBillStatus.NOTHING_DUE, total: 41 });
     });
 
     it('takes up a failed bill again without charging twice: an add-on the last try made is found', async () => {

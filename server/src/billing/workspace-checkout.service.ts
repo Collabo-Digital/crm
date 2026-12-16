@@ -1,3 +1,4 @@
+import { requiresActivation, parseOnboardingData } from '../organization/onboarding-data';
 import {
     BadRequestException,
     ConflictException,
@@ -97,6 +98,7 @@ export function currentStatus(sub: RazorpaySubscription): Status {
 
 type Confirmation = { paymentId: string; signature: string; subscriptionId: string };
 const select = {
+    onboardingData: true,
     billingPlan: true,
     billingProvider: true,
     billingCurrency: true,
@@ -174,6 +176,12 @@ export class WorkspaceCheckoutService {
             throw new ConflictException('The billing plan and the checkout price differ. Please contact support.');
         }
         const result = await this.locked(orgId, async (tx, org) => {
+            if (requiresActivation(org.onboardingData)) {
+                const { completedSteps } = parseOnboardingData(org.onboardingData);
+                if (!completedSteps.includes('organization') || !completedSteps.includes('business')) {
+                    throw new ConflictException('Save your store and business profile before checkout.');
+                }
+            }
             if (
                 org.billingProvider === 'MANUAL' ||
                 org.billingPlan === 'ADVANCE' ||

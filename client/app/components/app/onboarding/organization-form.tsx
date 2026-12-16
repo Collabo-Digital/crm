@@ -38,7 +38,6 @@ import {
 import { onboardingStepPath } from "~/lib/onboarding-steps";
 import { COUNTRIES, detectTimezone, INDIA, INDUSTRIES, timezoneLabel, timezoneOptions } from "~/lib/org-options";
 import { GST_STATES } from "~/lib/pos-cart";
-import { getLandingPath } from "~/lib/sections";
 import { SessionChangedError } from "~/lib/session-stamp";
 import { signOut } from "~/lib/sign-out";
 
@@ -245,7 +244,8 @@ export function OrganizationForm({
   async function leave(workspaceId: string) {
     setLeaving(true);
     await recordOnboardingStep(workspaceId, "organization");
-    navigate(getLandingPath());
+    await signOut();
+    navigate("/auth/login", { replace: true });
   }
 
   async function handleExit() {
@@ -292,7 +292,7 @@ export function OrganizationForm({
         exit={
           <Button type="button" variant="outline" disabled={busy} onClick={() => void handleExit()}>
             {leaving && <Loader2 className="animate-spin" aria-hidden />}
-            {orgId ? "Save & exit" : "Save & sign out"}
+            Save & sign out
           </Button>
         }
         footer={
@@ -327,6 +327,8 @@ export function OrganizationForm({
         )}
 
         <Section title="Business basics">
+          <details className="text-sm text-muted-foreground">
+            <summary className="mb-3 cursor-pointer">Add a store logo (optional)</summary>
           <ImageUpload
             id="org-logo"
             noun="logo"
@@ -339,6 +341,7 @@ export function OrganizationForm({
             onUpload={handleLogoPicked}
             onRemove={handleLogoRemoved}
           />
+          </details>
 
           <Field field="name" label="Business name" required error={shownError("name")}>
             <Input

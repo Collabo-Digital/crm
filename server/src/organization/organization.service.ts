@@ -27,10 +27,10 @@ import { CreatePersonalDto } from './dto/create-personal.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
 import { UpgradeToOrganizationDto } from './dto/upgrade-to-organization.dto';
 import { DeleteOrganizationDto } from './dto/delete-organization.dto';
-import { applyOnboardingUpdate, parseOnboardingData, type UpdateOnboardingInput } from './onboarding-data';
+import { ACCESS_SELECT, PAID_SETUP, hasPaidCycle, requiresActivation, workspaceActivation, applyOnboardingUpdate, parseOnboardingData, type UpdateOnboardingInput } from './onboarding-data';
 
 /** The only columns the setup wizard reads, so its queries never load the whole row. */
-const ONBOARDING_SELECT = { type: true, onboardingStatus: true, onboardingData: true } as const;
+const ONBOARDING_SELECT = { type: true, ...ACCESS_SELECT } as const;
 
 @Injectable()
 export class OrganizationService {
@@ -42,11 +42,8 @@ export class OrganizationService {
   ) { }
 
   // ─── CREATE ORGANIZATION ───
-  // Creates a team org (type: ORGANIZATION) with the current user as OWNER,
-  // wrapped in a transaction that also copies the User's pending Razorpay
-  // subscription onto the new Organization. If no ACTIVE subscription exists,
-  // billing.applyPendingSubscriptionToOrg throws and the org is rolled back —
-  // server-side hard gate against bypassing payment.
+  // A new workspace is a saved draft. Payment and completion are checked
+  // separately before it can operate. Never take plan entitlements from a DTO.
   async create(userId: string, dto: CreateOrganizationDto) {
     const slug = dto.slug || this.generateSlug(dto.name);
 
@@ -61,8 +58,9 @@ export class OrganizationService {
           currency: dto.currency,
           industry: dto.industry,
           website: dto.website,
-          billingPlan: dto.billingPlan,
-          billingInterval: dto.billingInterval,
+          billingPlan: 'BASIC',
+          billingInterval: 'MONTHLY',
+          onboardingData: PAID_SETUP,
           onboardingStatus: OnboardingStatus.IN_PROGRESS,
           members: { create: { userId, role: UserRole.OWNER } },
         },
@@ -94,7 +92,7 @@ export class OrganizationService {
   // ─── CREATE PERSONAL WORKSPACE ───
   // Creates a solo workspace (type: PERSONAL) — one member, no team features.
   // Same payment gate as create() above.
-  async createPersonal(userId: string, firstName: string, dto: CreatePersonalDto) {
+  async createPersonal(userId: string, firstName: string, _dto: CreatePersonalDto) {
     const existing = await this.prisma.organization.findFirst({
       where: {
         type: OrganizationType.PERSONAL,
@@ -115,8 +113,9 @@ export class OrganizationService {
           name: `${firstName}'s Workspace`,
           slug,
           type: OrganizationType.PERSONAL,
-          billingPlan: dto.billingPlan,
-          billingInterval: dto.billingInterval,
+          billingPlan: 'BASIC',
+          billingInterval: 'MONTHLY',
+          onboardingData: PAID_SETUP,
           onboardingStatus: OnboardingStatus.IN_PROGRESS,
           members: { create: { userId, role: UserRole.OWNER } },
         },
@@ -168,6 +167,10 @@ export class OrganizationService {
         throw new ConflictException("Setup isn't open for this workspace.");
       }
 
+      const gated = requiresActivation(organization.onboardingData);
+      if (gated && update.finish && !hasPaidCycle(organization)) {
+        throw new ForbiddenException('Confirm the first subscription payment to activate this workspace.');
+      }
       const isPersonalWorkspace = organization.type === OrganizationType.PERSONAL;
       const { progress, finished } = applyOnboardingUpdate(
         parseOnboardingData(organization.onboardingData),
@@ -177,7 +180,7 @@ export class OrganizationService {
       const updatedOrganization = await tx.organization.update({
         where: { id: orgId },
         data: {
-          onboardingData: progress,
+          onboardingData: gated ? { ...progress, ...PAID_SETUP } : progress,
           ...(finished && { onboardingStatus: OnboardingStatus.COMPLETED }),
         },
         select: ONBOARDING_SELECT,
@@ -405,6 +408,7 @@ export class OrganizationService {
       loyaltyGoldMin: org.loyaltyGoldMin,
       loyaltyPlatinumMin: org.loyaltyPlatinumMin,
       onboardingStatus: org.onboardingStatus,
+      activation: workspaceActivation(org),
       role,
       createdAt: org.createdAt,
     };
@@ -415,6 +419,7 @@ export class OrganizationService {
   private formatOnboarding(organization: Pick<Organization, keyof typeof ONBOARDING_SELECT>) {
     return {
       status: organization.onboardingStatus,
+      requiresPayment: requiresActivation(organization.onboardingData),
       audience: organization.type === OrganizationType.PERSONAL ? ('solo' as const) : ('team' as const),
       progress: parseOnboardingData(organization.onboardingData),
     };

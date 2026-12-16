@@ -11,11 +11,8 @@
       },
       "selfServe": true,
       "conversations": {
-        "included": 5000,
-        "fee": {
-          "INR": 0.2,
-          "USD": 0.0024
-        }
+        "included": null,
+        "fee": null
       },
       "members": {
         "included": 5,
@@ -31,15 +28,16 @@
           "USD": 0.004
         }
       },
-      "instagram": {
-        "INR": 799,
-        "USD": 9.99
+      "instagram": null,
+      "messages": {
+        "included": 2000,
+        "fee": null
       }
     },
     {
       "id": "GROWTH",
       "name": "Growth",
-      "tagline": "For brands talking to customers every day, at volume.",
+      "tagline": "For larger teams handling more calls and shared inboxes.",
       "price": {
         "INR": 15000,
         "USD": 179
@@ -47,11 +45,8 @@
       "highlighted": true,
       "selfServe": true,
       "conversations": {
-        "included": 100000,
-        "fee": {
-          "INR": 0.1,
-          "USD": 0.0012
-        }
+        "included": null,
+        "fee": null
       },
       "members": {
         "included": 10,
@@ -67,9 +62,10 @@
           "USD": 0.003
         }
       },
-      "instagram": {
-        "INR": 799,
-        "USD": 9.99
+      "instagram": null,
+      "messages": {
+        "included": 2000,
+        "fee": null
       }
     },
     {
@@ -90,7 +86,11 @@
         "included": 4000,
         "fee": null
       },
-      "instagram": null
+      "instagram": null,
+      "messages": {
+        "included": null,
+        "fee": null
+      }
     }
   ]
 }

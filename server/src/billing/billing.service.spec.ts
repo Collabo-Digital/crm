@@ -4,7 +4,8 @@ import { SubscriptionStatus } from '@prisma/client';
 import { BillingService } from './billing.service';
 
 describe('BillingService.applyPendingSubscriptionToOrg', () => {
-    const service = new BillingService({} as never, {} as never, new ConfigService({}), {} as never);
+    const fetchSubscription = jest.fn().mockResolvedValue({ id: 'sub_1', status: 'active', paid_count: 1 });
+    const service = new BillingService({} as never, { fetchSubscription, getKeyId: () => 'rzp_live_fixture' } as never, new ConfigService({}), {} as never);
     const tx = (pending: Record<string, unknown>) => ({
         user: { findUniqueOrThrow: jest.fn().mockResolvedValue(pending), update: jest.fn() },
         organization: { update: jest.fn() },
@@ -23,12 +24,20 @@ describe('BillingService.applyPendingSubscriptionToOrg', () => {
         await service.applyPendingSubscriptionToOrg(t as never, 'u_1', 'org_1');
         expect(t.organization.update).toHaveBeenCalledWith({
             where: { id: 'org_1' },
-            data: expect.objectContaining({ billingPlan: 'BASIC', billingInterval: 'MONTHLY', billingCurrency: 'USD', externalSubscriptionId: 'sub_1', subscriptionStatus: 'ACTIVE' }),
+            data: expect.objectContaining({ billingPlan: 'BASIC', billingInterval: 'MONTHLY', billingCurrency: 'USD', externalSubscriptionId: 'sub_1', subscriptionStatus: 'ACTIVE', subscriptionPaidAt: expect.any(Date) }),
         });
         expect(t.user.update.mock.calls[0][0].data).toMatchObject({ pendingBillingPlan: null, pendingBillingCurrency: null, pendingExternalSubscriptionId: null });
     });
 
-    it('leaves an organization made without a subscription as it is, while the payment step is off', async () => {
+    it('requires a paid cycle for an earlier purchase too', async () => {
+        const t = tx({ pendingSubscriptionStatus: SubscriptionStatus.ACTIVE, pendingExternalSubscriptionId: 'sub_1' });
+        fetchSubscription.mockResolvedValueOnce({ id: 'sub_1', status: 'active', paid_count: 0 });
+        await expect(service.applyPendingSubscriptionToOrg(t as never, 'u_1', 'org_1')).rejects.toThrow(/confirmed/);
+        expect(t.organization.update).not.toHaveBeenCalled();
+        expect(t.user.update).not.toHaveBeenCalled();
+    });
+
+    it('leaves new drafts without an earlier purchase unchanged', async () => {
         const t = tx({ pendingSubscriptionStatus: null });
         await service.applyPendingSubscriptionToOrg(t as never, 'u_1', 'org_1');
         expect(t.organization.update).not.toHaveBeenCalled();

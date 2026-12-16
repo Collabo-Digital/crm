@@ -18,7 +18,7 @@ export class UsageService {
      */
     async usage(organizationId: string, period: string): Promise<Usage> {
         const { start, end } = periodRange(period);
-        const [month, calls, members, instagramAccounts] = await Promise.all([
+        const [month, calls, members, instagramAccounts, messages] = await Promise.all([
             this.prisma.usageMonth.findUnique({ where: { organizationId_period: { organizationId, period } }, select: { conversations: true } }),
             this.prisma.whatsAppCall.findMany({
                 where: { organizationId, endedAt: { gte: start, lt: end }, durationSeconds: { gt: 0 } },
@@ -28,8 +28,15 @@ export class UsageService {
             this.prisma.channel.count({
                 where: { organizationId, platform: ChannelPlatform.INSTAGRAM, ownerUserId: null, isEnabled: true, status: { not: ChannelStatus.DISCONNECTED } },
             }),
+            this.prisma.message.count({
+                where: {
+                    organizationId, platform: 'WHATSAPP', direction: 'OUTBOUND', imported: false,
+                    sentAt: { gte: start, lt: end }, status: { in: ['SENT', 'DELIVERED', 'READ', 'PLAYED'] },
+                },
+            }),
         ]);
         return {
+            messages,
             conversations: month?.conversations ?? 0,
             callingMinutes: calls.reduce((sum, c) => sum + Math.ceil(c.durationSeconds! / 60), 0),
             members,

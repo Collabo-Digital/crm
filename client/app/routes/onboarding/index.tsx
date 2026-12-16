@@ -16,6 +16,6 @@ export function meta() {
 export default function OnboardingResume() {
   const { orgId, onboarding, draft, steps } = useOnboardingWizard();
   const resumeAt: OnboardingStepId = orgId ? (onboarding?.progress.currentStep ?? "organization") : draft.step;
-  const step = steps.some((candidate) => candidate.id === resumeAt) ? resumeAt : "organization";
+  const step = steps.some((candidate) => candidate.id === resumeAt) ? resumeAt : "review";
   return <Navigate to={onboardingStepPath(step)} replace />;
 }

@@ -8,7 +8,6 @@ import { useOnboardingWizard, useUpgradeWorkspaceToTeam } from "~/hooks/use-onbo
 import { messagingChannelWords } from "~/lib/channel-providers";
 import { updateOnboardingDraft } from "~/lib/onboarding-draft";
 import { onboardingStepPath } from "~/lib/onboarding-steps";
-import { getLandingPath } from "~/lib/sections";
 import { signOut } from "~/lib/sign-out";
 import { cn } from "~/lib/utils";
 import { useAuthStore } from "~/stores/auth.store";
@@ -37,8 +36,8 @@ const FEATURES: ReadonlyArray<{ icon: LucideIcon; title: string; body: string }>
 ];
 
 const AUDIENCES: ReadonlyArray<{ value: OnboardingAudience; icon: LucideIcon; title: string; body: string }> = [
-  { value: "solo", icon: User, title: "Just me", body: "Solo workspace, invite people later" },
-  { value: "team", icon: Users, title: "My team", body: "Roles and access for each person" },
+  { value: "solo", icon: User, title: "Just me", body: "Work alone. Upgrade to a team to connect channels." },
+  { value: "team", icon: Users, title: "My team", body: "Connect WhatsApp and Shopify, even if you work alone." },
 ];
 
 /**
@@ -93,22 +92,16 @@ export default function WelcomeStepPage() {
         {user?.email && (
           <span className="hidden truncate text-body text-muted-foreground sm:inline">Signed in as {user.email}</span>
         )}
-        {orgId ? (
-          <Button variant="outline" onClick={() => navigate(getLandingPath())}>
-            Save & exit
-          </Button>
-        ) : (
-          <Button variant="outline" disabled={signingOut} onClick={() => void handleSignOut()}>
-            Sign out
-          </Button>
-        )}
+        <Button variant="outline" disabled={signingOut} onClick={() => void handleSignOut()}>
+          Sign out
+        </Button>
       </WizardTopBar>
 
       <header className="mt-10 lg:mt-16">
         <span className="rounded-full bg-brand px-2.5 py-1 text-micro font-medium text-brand-foreground">About 5 minutes</span>
         <h1 className="mt-4 font-heading text-stat">Welcome to Collabo{user?.firstName ? `, ${user.firstName}` : ""}</h1>
         <p className="mt-3 max-w-2xl text-body text-muted-foreground">
-          Collabo brings your store, your customer chats and your team into one place. Let's set up your workspace.
+          Save your store details, then choose a plan. Your first confirmed payment unlocks live tools.
         </p>
       </header>
 
@@ -177,14 +170,14 @@ export default function WelcomeStepPage() {
         )}
         {orgId && !isTeamWorkspace && wantsTeam && (
           <p className="mt-3 text-caption text-muted-foreground">
-            Continuing changes this workspace to a team workspace. That adds the sales channel and team steps, and
+            Continuing turns on team features after activation. This change
             can't be undone.
           </p>
         )}
       </fieldset>
 
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
-        <p className="text-body text-muted-foreground">Next: your organization details</p>
+        <p className="text-body text-muted-foreground">Next up · Store details</p>
         <Button size="lg" className="h-11 px-5" disabled={upgrade.isPending} onClick={() => void handleContinue()}>
           {upgrade.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
           {orgId ? "Continue" : "Get started"}
