@@ -6,13 +6,12 @@ message charges to Meta directly; Collabo adds nothing to Meta's prices.
 
 ## Plans
 
-| | Basic | Growth (popular) | Enterprise |
+| | Basic | Growth | Enterprise |
 |---|---|---|---|
 | Price a month | ₹5,000 / $59 | ₹15,000 / $179 | Per contract ("Talk to us") |
-| Conversations | 5,000, then ₹0.20 / $0.0024 each | 1,00,000, then ₹0.10 / $0.0012 each | No fee |
+| Outbound WhatsApp messages | 2,000 included each month | 2,000 included each month | Per contract |
 | Team members | 5, then ₹1,000 / $12 a month each | 10, then ₹800 / $10 a month each | Unlimited |
 | WhatsApp calling | 1,000 minutes, then ₹0.35 / $0.004 a minute | 2,000 minutes, then ₹0.25 / $0.003 a minute | 4,000+ minutes |
-| Instagram | ₹799 / $9.99 a month per account | ₹799 / $9.99 a month per account | Included |
 | Messenger | Included | Included | Included |
 
 Every plan has every feature. Rupee prices and rupee usage bills carry 18% GST;
@@ -27,19 +26,15 @@ subscription is charged what its Razorpay plan says. The stored plan ids are
 
 ## What is counted
 
-- **A conversation** is 24 hours with one person (or WhatsApp group), opened by
-  the first WhatsApp message either way while none is open: a customer's
-  message, or a message Collabo sends that Meta accepts. It is counted in the
-  calendar month (UTC) it opens. Not counted: messages sent from the WhatsApp
-  Business app on a coexistence number, imported history, blocked contacts,
-  Instagram and Messenger.
+- **Messages** count outbound WhatsApp sends with a successful sent, delivered,
+  read or played status in the calendar month (UTC). Imports and failures are
+  excluded. Message 2,001 continues normally. Collabo charges no messaging
+  overage. Meta bills the merchant directly for applicable messages at any volume.
+  Legacy conversation counters and past invoice lines remain historical records.
 - **Calling minutes**: each answered WhatsApp call's talk time, rounded up to
   the minute, in the month the call ended.
 - **Team members**: active owners, admins, managers and agents when the bill is
   made. Viewers, vendors and influencers are free.
-- **Instagram accounts**: the organization's own connected Instagram accounts
-  when the bill is made, not those influencers connected.
-
 Owners and admins see the month so far in **Settings → Billing & Plan**, with
 the plans in rupees or dollars and their past usage bills.
 
@@ -71,7 +66,13 @@ Enterprise is invoiced by its contract and gets no usage bill.
 
 ## Razorpay setup (Collabo's own account)
 
-The owner can subscribe from the last setup review or Settings → Billing.
+New self-service workspaces created with the paid-v1 policy are private drafts.
+Owners choose a monthly plan after store and business details. They see the full
+recurring amount with GST and must consent before opening Razorpay. A created
+link, authorisation, browser return or partial setup cannot activate the workspace.
+The server requires a confirmed paid cycle and completed setup. After activation
+the owner can recover a lapsed subscription in the billing view. Unmarked
+workspaces keep their existing access. No historical invoices are recalculated.
 Setup remains optional. The old pre-workspace checkout no longer creates
 subscriptions. Existing purchases and pending-status lookups are retained.
 

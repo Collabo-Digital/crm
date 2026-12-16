@@ -7,7 +7,6 @@ import type { OnboardingAudience, OnboardingServerStep } from "~/types/api";
  * record anything against. Every other id is one the server tracks (see
  * server/src/organization/onboarding-data.ts).
  *
- * Choose plan becomes the first entry here once billing is switched on.
  */
 export type OnboardingStepId = "welcome" | OnboardingServerStep;
 
@@ -24,14 +23,12 @@ export interface OnboardingStep {
 
 const STEPS: readonly OnboardingStep[] = [
   { id: "welcome", title: "Welcome", subtitle: "Who will use Collabo", optional: false, teamOnly: false },
-  { id: "organization", title: "Organization", subtitle: "Name, contact, location, GST", optional: false, teamOnly: false },
+  { id: "organization", title: "Store details", subtitle: "Contact and billing details", optional: false, teamOnly: false },
   { id: "business", title: "Business profile", subtitle: "What you sell and how much", optional: false, teamOnly: false },
-  { id: "channels", title: "Sales channels", subtitle: "Shopify, WhatsApp, Instagram", optional: true, teamOnly: true },
-  { id: "team", title: "Team", subtitle: "Invite your staff", optional: true, teamOnly: true },
-  { id: "review", title: "Review", subtitle: "Check and finish", optional: false, teamOnly: false },
+  { id: "review", title: "Review & activate", subtitle: "Choose your monthly plan", optional: false, teamOnly: false },
 ];
 
-/** The steps this workspace goes through: four for "Just me", six for a team. */
+/** The steps this workspace goes through: four for both audiences. */
 export function onboardingSteps(audience: OnboardingAudience): OnboardingStep[] {
   return STEPS.filter((step) => audience === "team" || !step.teamOnly);
 }

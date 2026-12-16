@@ -57,7 +57,8 @@ export default function SignupPage() {
       <div className="mb-7">
         <h1 className="text-[38px] font-bold text-foreground">Get started</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Run your orders, WhatsApp chats and GST invoices from one place.
+          Verify your email, then set up your store. Live tools start with your first payment.{" "}
+          <Link to="/pricing" target="_blank" rel="noreferrer" className="font-medium underline underline-offset-4">See plans</Link>
         </p>
       </div>
 
@@ -164,7 +165,7 @@ export default function SignupPage() {
               Creating account…
             </>
           ) : (
-            "Create account"
+            "Continue to email verification"
           )}
         </Button>
       </form>

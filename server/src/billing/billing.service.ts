@@ -136,7 +136,7 @@ export class BillingService {
 
         const status = user.pendingSubscriptionStatus;
 
-        // New workspaces are created before optional owner checkout.
+        // New self-service workspaces start in setup. Only an older purchase has pending fields.
         if (!status) return;
         if (status !== SubscriptionStatus.ACTIVE) {
             throw new ForbiddenException(
@@ -144,6 +144,16 @@ export class BillingService {
             );
         }
 
+        // Legacy checkout ran before the workspace existed. Verify its first
+        // debit too, so a returning owner never needs a second subscription.
+        const id = user.pendingExternalSubscriptionId;
+        if (!id) throw new ForbiddenException('Previous subscription reference is missing. Contact support.');
+        const sub = await this.razorpay.fetchSubscription(id);
+        if (sub.id !== id || sub.status !== 'active' || !(Number(sub.paid_count) > 0) ||
+            (sub.current_end && sub.current_end * 1000 <= Date.now()) ||
+            (this.config.get('NODE_ENV') === 'production' && !this.razorpay.getKeyId()?.startsWith('rzp_live_'))) {
+            throw new ForbiddenException('Your earlier subscription payment has not been confirmed. Contact support before paying again.');
+        }
         await tx.organization.update({
             where: { id: orgId },
             data: {
@@ -154,7 +164,8 @@ export class BillingService {
                 externalSubscriptionId: user.pendingExternalSubscriptionId,
                 billingProvider: 'RAZORPAY',
                 subscriptionStatus: status,
-                currentPeriodEnd: user.pendingCurrentPeriodEnd,
+                subscriptionPaidAt: new Date(),
+                currentPeriodEnd: sub.current_end ? new Date(sub.current_end * 1000) : user.pendingCurrentPeriodEnd,
             },
         });
 

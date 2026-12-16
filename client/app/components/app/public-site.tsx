@@ -9,9 +9,16 @@ import { supportEmailLink } from "~/lib/support";
 import { useAuthStore } from "~/stores/auth.store";
 import "./public-site.css";
 
-export function AccessLink({ label = "Get started" }: { label?: string }) {
+export function AccessLink({ label = "Get started", plan }: { label?: string; plan?: string }) {
   const signedIn = useAuthStore((s) => s.isAuthenticated);
-  return <Link className="shop-action" to={signedIn ? "/" : "/auth/signup"}>
+  function rememberChoice() {
+    // This only highlights the requested option. Pricing and consent come from checkout.
+    try {
+      if (plan && !signedIn) sessionStorage.setItem("collabo:signup-plan", plan);
+      else sessionStorage.removeItem("collabo:signup-plan");
+    } catch { /* Private browsing can disable storage. */ }
+  }
+  return <Link className="shop-action" onClick={rememberChoice} to={signedIn ? "/" : "/auth/signup"}>
     {signedIn ? "Open workspace" : label}<ArrowUpRight size={17} aria-hidden />
   </Link>;
 }
@@ -77,26 +84,24 @@ export function Plans({ standalone = false }: { standalone?: boolean }) {
               {plan.price ? formatPrice(plan.price.INR, "INR") : "Custom"}
               {plan.price && <span className="text-sm font-normal tracking-normal"> / month + GST</span>}
             </p>
-            <p className="text-sm">{plan.price
-              ? formatPrice(plan.price.INR * (100 + catalog.gstPercent) / 100, "INR") + " including " + catalog.gstPercent + "% GST"
-              : "Pricing and billing by agreement"}</p>
+            <p className="text-sm">{plan.price ? "See the full total before you pay" : "Pricing and billing by agreement"}</p>
             <ul className="my-7 grid gap-3 text-sm leading-6">
               {planFeatures(plan, "INR").map((v) => <li key={v} className="flex gap-2"><Check className="mt-1 size-4 shrink-0" aria-hidden />{v}</li>)}
             </ul>
-            {plan.price ? <AccessLink /> : <a href={supportEmailLink("Collabo Enterprise enquiry")} className="shop-action">Talk to sales <ArrowUpRight size={17} aria-hidden /></a>}
+            {plan.price ? <AccessLink label={"Choose " + plan.name} plan={plan.id} /> : <a href={supportEmailLink("Collabo Enterprise enquiry")} className="shop-action">Talk to sales <ArrowUpRight size={17} aria-hidden /></a>}
           </article>
         ))}
       </div>
       <div className="shop-notes">
         <div>
           <h3>How usage works</h3>
-          <p>A conversation covers 24 hours of WhatsApp messages with a customer from the first message in either direction.
-            Meta bills its messaging fees separately. Extra usage and add-ons attract {catalog.gstPercent}% GST and are billed
-            after each month, starting with the first full calendar month after payment.</p>
+          <p>Meta charges your own WhatsApp account directly, including any applicable fees on the first 2,000 sends.
+            Collabo adds no per-message fee after 2,000. Extra seats and calling minutes are billed separately
+            with applicable GST from the first full calendar month after payment.</p>
         </div>
         <div>
           <h3>When you pay</h3>
-          <p>Signing up does not charge you. Paid subscriptions renew monthly through Razorpay for up to 120 payments
+          <p>Save your setup for free. Activate live tools with your first payment. Plans renew monthly through Razorpay for up to 120 payments
             unless cancelled earlier. Your bank may ask you to approve renewals. Read about{" "}
             <Link to="/activation">activation</Link> and <Link to="/refunds">cancellation and refunds</Link>, or{" "}
             <Link to="/contact">contact us</Link>.</p>

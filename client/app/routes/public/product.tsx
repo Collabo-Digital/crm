@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { ArrowDown, CheckCheck, MessageCircle, ShoppingBag, Store } from "lucide-react";
 import { AccessLink, Plans, PublicSite } from "~/components/app/public-site";
-import { platformOffered } from "~/lib/channel-providers";
 
 export function meta() {
   return [
@@ -71,7 +70,6 @@ export default function ProductPage() {
             </a>
             <figcaption>Collabo point of sale with sample products. Open the image for a closer look.</figcaption>
           </figure>
-          {platformOffered("INSTAGRAM") && <p className="mt-5">You can also connect Instagram to manage customer DMs from the inbox.</p>}
         </div>
       </section>
       <Plans />

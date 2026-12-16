@@ -21,10 +21,12 @@ export interface PlanPricing {
     highlighted?: boolean;
     /** Checkout is self-serve; Enterprise is set up with the Collabo team. */
     selfServe: boolean;
+    messages: Allowance;
+    /** Older apps expect this property. Conversation overages are retired. */
     conversations: Allowance;
     members: Allowance;
     callingMinutes: Allowance;
-    /** Each connected Instagram account, a month. Null: included. */
+    /** Retained for compatibility with older clients. */
     instagram: Money | null;
 }
 
@@ -43,28 +45,31 @@ export const PLANS: PlanPricing[] = [
         tagline: 'For brands starting to sell and support on WhatsApp.',
         price: { INR: 5000, USD: 59 },
         selfServe: true,
-        conversations: { included: 5_000, fee: { INR: 0.2, USD: 0.0024 } },
+        messages: { included: 2_000, fee: null },
+        conversations: { included: null, fee: null },
         members: { included: 5, fee: { INR: 1000, USD: 12 } },
         callingMinutes: { included: 1_000, fee: { INR: 0.35, USD: 0.004 } },
-        instagram: { INR: 799, USD: 9.99 },
+        instagram: null,
     },
     {
         id: BillingPlan.GROWTH,
         name: 'Growth',
-        tagline: 'For brands talking to customers every day, at volume.',
+        tagline: 'For larger teams handling more calls and shared inboxes.',
         price: { INR: 15000, USD: 179 },
         highlighted: true,
         selfServe: true,
-        conversations: { included: 100_000, fee: { INR: 0.1, USD: 0.0012 } },
+        messages: { included: 2_000, fee: null },
+        conversations: { included: null, fee: null },
         members: { included: 10, fee: { INR: 800, USD: 10 } },
         callingMinutes: { included: 2_000, fee: { INR: 0.25, USD: 0.003 } },
-        instagram: { INR: 799, USD: 9.99 },
+        instagram: null,
     },
     {
         id: BillingPlan.ADVANCE,
         name: 'Enterprise',
         tagline: 'For high volumes and custom needs, on a contract that fits.',
         price: null,
+        messages: { included: null, fee: null },
         selfServe: false,
         conversations: { included: null, fee: null },
         members: { included: null, fee: null },
@@ -79,6 +84,7 @@ export function pricingPlan(id: BillingPlan): PlanPricing {
 
 /** What an organization used in a month. Members and Instagram accounts are counted as they are. */
 export interface Usage {
+    messages?: number;
     conversations: number;
     callingMinutes: number;
     members: number;
@@ -112,10 +118,9 @@ export function usageCharges(plan: PlanPricing, currency: BillingCurrency, usage
         const quantity = Math.max(0, used - allowance.included);
         if (quantity > 0) lines.push(line(key, quantity, allowance.fee[currency]));
     };
-    over('conversations', usage.conversations, plan.conversations);
+    // Meta bills merchants directly. Neither message volume nor old social connections create add-ons.
     over('callingMinutes', usage.callingMinutes, plan.callingMinutes);
     over('members', usage.members, plan.members);
-    if (plan.instagram && usage.instagramAccounts > 0) lines.push(line('instagram', usage.instagramAccounts, plan.instagram[currency]));
     const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
     const tax = currency === 'INR' ? Math.round((subtotal * GST_PERCENT) / 100) : 0;
     return { lines, subtotal, tax, total: subtotal + tax };

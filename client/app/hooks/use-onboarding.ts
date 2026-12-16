@@ -25,7 +25,7 @@ import {
 } from "~/lib/onboarding-steps";
 import { INDIA } from "~/lib/org-options";
 import { queryClient as appQueryClient } from "~/lib/query-client";
-import { getLandingPath } from "~/lib/sections";
+import { signOut } from "~/lib/sign-out";
 import { SessionChangedError } from "~/lib/session-stamp";
 import { authService } from "~/services/auth.service";
 import { channelService } from "~/services/channel.service";
@@ -58,6 +58,8 @@ export function useUpdateOnboardingMutation(orgId: string | null) {
     mutationFn: (update: UpdateOnboardingRequest) => orgService.updateOnboarding(orgId!, update),
     onSuccess: (onboarding) => {
       if (orgId) queryClient.setQueryData(orgKeys.onboarding(orgId), onboarding);
+      if (orgId && onboarding.status === "COMPLETED")
+        void queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) });
     },
   });
 }
@@ -161,11 +163,17 @@ export function useWizardStep(step: OnboardingServerStep) {
     return true;
   }
 
-  /** To the app. The dashboard's setup card reopens the wizard on this step. */
+  /** Persist the resume point before closing this session. */
   async function exit(answers?: Pick<UpdateOnboardingRequest, "businessProfile">) {
     setLeaving(true);
-    if (orgId) await recordOnboardingStep(orgId, step, answers);
-    navigate(getLandingPath());
+    try {
+      if (orgId) await update.mutateAsync({ ...answers, currentStep: step });
+      await signOut();
+      navigate("/auth/login", { replace: true });
+    } catch (error) {
+      setLeaving(false);
+      handleMutationError(error, "Couldn't save your progress. Try again.");
+    }
   }
 
   return {
@@ -435,8 +443,9 @@ export function useUpgradeWorkspaceToTeam() {
  * only: a "Just me" workspace has neither.
  */
 export function useSetupSummary() {
-  const { orgId, audience } = useOnboardingWizard();
+  const { orgId, audience, onboarding } = useOnboardingWizard();
   const isTeam = audience === "team";
+  const liveTeam = isTeam && onboarding?.status === "COMPLETED";
   const org = useOrganization(orgId);
   const settings = useOrganizationSettings(!!orgId);
   const gstins = useQuery({
@@ -447,10 +456,10 @@ export function useSetupSummary() {
   const channels = useQuery({
     queryKey: channelKeys.list(),
     queryFn: () => channelService.list(),
-    enabled: !!orgId && isTeam,
+    enabled: !!orgId && liveTeam,
   });
-  const invites = useOrgInvites(orgId, isTeam);
-  const queries = isTeam ? [org, settings, gstins, channels, invites] : [org, settings, gstins];
+  const invites = useOrgInvites(orgId, liveTeam);
+  const queries = liveTeam ? [org, settings, gstins, channels, invites] : [org, settings, gstins];
 
   const profile = settings.data?.storeProfileSettings;
   return {

@@ -10,19 +10,29 @@ import { useAuthStore } from "~/stores/auth.store";
 import type { BillingPlan } from "~/types/api";
 import type { RazorpayPaymentResponse } from "~/types/razorpay";
 
-export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; fallback?: ReactNode }) {
+export function WorkspaceCheckout({ orgId, fallback = null, onboarding = false }: { orgId: string; fallback?: ReactNode; onboarding?: boolean }) {
   const { role } = useCurrentRole();
   const user = useAuthStore((s) => s.user);
   const current = useAuthStore((s) => s.currentOrgId);
   const impersonated = useAuthStore((s) => s.impersonatedBy);
-  const { data: catalog } = useBillingPlans();
+  const plans = useBillingPlans();
+  const catalog = plans.data;
   const enabled = !!catalog && role === "OWNER" && !!user?.emailVerified && current === orgId && !impersonated;
-  const { data: summary, refetch } = useBillingUsage(orgId, enabled);
-  const [choice, setChoice] = useState<BillingPlan>("BASIC");
+  const usage = useBillingUsage(orgId, enabled);
+  const { data: summary, refetch } = usage;
+  const [review, setReview] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [choice, setChoice] = useState<BillingPlan>(() => {
+    try {
+      if (onboarding && sessionStorage.getItem("collabo:signup-plan") === "GROWTH") return "GROWTH";
+    } catch { /* Plan selection also works without storage. */ }
+    return "BASIC";
+  });
   const [consent, setConsent] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
+  const checking = useRef(false);
   // A return navigation is not proof of payment. Ask the server to read the
   // bound subscription again, including when Back restores the page from cache.
   useEffect(() => {
@@ -57,7 +67,26 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
     window.addEventListener("pageshow", onReturn);
     return () => window.removeEventListener("pageshow", onReturn);
   }, [enabled, orgId, refetch]);
-  if (!enabled || !summary || !catalog || !user) return fallback;
+  const state = summary?.subscription?.status;
+  useEffect(() => {
+    if (!enabled || (state !== "CREATED" && state !== "AUTHENTICATED" && state !== "PENDING")) return;
+    // Refresh the local billing record for a bounded time. Only a deliberate
+    // status check or return from checkout calls the payment provider.
+    let remaining = 6;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !inFlight.current) void refetch();
+      if (--remaining <= 0) window.clearInterval(timer);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [enabled, state, refetch]);
+  if (role !== "OWNER" || impersonated || current !== orgId) return fallback;
+  if (!user?.emailVerified) return <p role="status">Verify your email before starting checkout.</p>;
+  if (plans.isError || (enabled && usage.isError))
+    return <div role="alert" className="space-y-3 rounded-xl border p-4">
+      <p>We couldn't load your billing details. If you already paid, check the status before trying again.</p>
+      <Button variant="outline" onClick={() => void (plans.isError ? plans.refetch() : refetch())}>Retry</Button>
+    </div>;
+  if (!summary || !catalog) return <p role="status">Checking your plan…</p>;
 
   const sub = summary.subscription;
   const online =
@@ -72,10 +101,11 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
       canRequest={!!summary.selfServe && !online && ended}
     />
   );
-  if (!summary.selfServe || !online || sub?.status === "ACTIVE")
+  const overdue = sub?.status === "ACTIVE" && sub.currentPeriodEnd && Date.parse(sub.currentPeriodEnd) <= Date.now();
+  if (!summary.selfServe || !online || (sub?.status === "ACTIVE" && !overdue))
     return (
       <>
-        {sub?.status === "ACTIVE" && !fallback && (
+        {sub?.status === "ACTIVE" && !overdue && !fallback && (
           <p role="status" className="mt-5 text-sm font-medium">
             Your subscription is active.
           </p>
@@ -92,7 +122,7 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
   const resume = sub?.status === "CREATED";
   const waiting = sub && !resume && !["CANCELLED", "EXPIRED", "COMPLETED"].includes(sub.status);
   const available = catalog.plans.filter((p) => p.selfServe && p.price && catalog.checkout[p.id]?.includes("INR"));
-  const plan = resume
+  const plan = resume || waiting
     ? available.find((p) => p.id === sub.plan)
     : (available.find((p) => p.id === choice) ?? available[0]);
   if (!plan?.price)
@@ -105,6 +135,13 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
   const amount = Math.round((plan?.price?.INR ?? 0) * (100 + catalog.gstPercent));
   const total = formatPrice(amount / 100, "INR");
   const terms = [orgId, catalog.workspaceCheckout, plan?.id, amount].join("-");
+  const reviewing = resume || review === terms;
+  function showReview(open: boolean) {
+    setReview(open ? terms : "");
+    setConsent("");
+    setMessage("");
+    requestAnimationFrame(() => heading.current?.focus());
+  }
   const sameWorkspace = () =>
     useAuthStore.getState().currentOrgId === orgId && !useAuthStore.getState().impersonatedBy;
 
@@ -117,6 +154,8 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
   }
 
   async function check(payment?: RazorpayPaymentResponse) {
+    if (checking.current) return;
+    checking.current = true;
     inFlight.current = true;
     setBusy(true);
     setMessage("Checking with Razorpay…");
@@ -136,11 +175,13 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
       );
     } catch {
       finish("We could not confirm the payment yet. Check the status again before retrying.");
+    } finally {
+      checking.current = false;
     }
   }
 
   async function start() {
-    if (inFlight.current || consent !== terms || !sameWorkspace() || !plan || plan.id === "ADVANCE") return;
+    if (!reviewing || inFlight.current || consent !== terms || !sameWorkspace() || !plan || plan.id === "ADVANCE") return;
     inFlight.current = true;
     setBusy(true);
     setMessage("Opening secure checkout…");
@@ -165,7 +206,8 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
         } catch {
           // Manual status checks and webhooks still work with storage blocked.
         }
-        finish("Return to Billing after payment to check your status.");
+        try { sessionStorage.removeItem("collabo:signup-plan"); } catch { /* Optional preference. */ }
+        finish("Return here after payment to check your status.");
         window.location.assign(data.hostedUrl);
         return;
       }
@@ -203,8 +245,8 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
         className="mt-5 space-y-4 rounded-2xl bg-card p-5 text-sm shadow-sm ring-1 ring-border"
       >
         <div>
-          <h3 className="text-base font-semibold">
-            {waiting ? "Subscription status" : resume ? "Resume your subscription" : "Choose a monthly plan"}
+          <h3 tabIndex={-1} ref={heading} className="text-lg font-semibold outline-none">
+            {waiting ? "Subscription status" : resume ? "Payment not confirmed" : reviewing ? "Review monthly payment" : "Choose a monthly plan"}
           </h3>
           {catalog.workspaceCheckout === "test" && (
             <p className="mt-1 font-semibold text-amber-700">Test mode · No real payment will be taken</p>
@@ -216,12 +258,12 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
               ? "Your subscription is on hold. Contact support before making another payment."
               : sub.status === "PENDING"
                 ? "Your renewal is pending. Check your bank or UPI app for an approval request. Razorpay may retry automatically. Do not start a second subscription."
-                : "Waiting for Razorpay to confirm payment. You can check again in Settings → Billing."}{" "}
+                : "Waiting for Razorpay to confirm payment. Check the status here before paying again."}{" "}
             <a className="underline" href="/contact">
               Get billing help
             </a>
           </p>
-        ) : (
+        ) : !reviewing ? (
           <>
             <PlanCards
               catalog={catalog}
@@ -232,15 +274,47 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
                   ? undefined
                   : (id) => {
                       setChoice(id);
+                      try {
+                        if (onboarding) sessionStorage.setItem("collabo:signup-plan", id);
+                      } catch { /* The current selection is still in memory. */ }
                       setConsent("");
                       setMessage("");
                     }
               }
             />
             <p className="text-xs text-muted-foreground">{PRICING_NOTE}</p>
-            {catalog.workspaceCheckout === "live" && (
-              <p className="text-sm">Authorise payment on Razorpay, then return to Billing to check your subscription.</p>
+            <Button type="button" className="h-12 w-full sm:w-auto" disabled={busy} onClick={() => showReview(true)}>
+              Review {plan.name} payment
+            </Button>
+          </>
+        ) : (
+          <>
+            {resume && (
+              <div role="status" className="space-y-2 rounded-xl bg-muted p-4">
+                <p className="font-semibold">Your {plan.name} checkout is still open.</p>
+                <p>If you were debited, check the status first. Otherwise, continue with the same checkout below.</p>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void check()}>
+                  Check payment status
+                </Button>
+                <a className="ml-3 underline" href="/contact" target="_blank" rel="noreferrer">Get help</a>
+              </div>
             )}
+            <div className="space-y-3 rounded-xl bg-surface-sunken p-4 tabular-nums">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-medium">{plan.name} · Monthly</span>
+                <span>{formatPrice(plan.price.INR, "INR")}</span>
+              </div>
+              <div className="flex justify-between gap-3 text-muted-foreground">
+                <span>GST ({catalog.gstPercent}%)</span>
+                <span>{formatPrice((amount - plan.price.INR * 100) / 100, "INR")}</span>
+              </div>
+              <div className="flex flex-wrap justify-between gap-2 border-t pt-3 text-lg font-semibold">
+                <span>Total per month</span><span>{total}</span>
+              </div>
+              {!resume && <button type="button" disabled={busy} className="underline underline-offset-4" onClick={() => showReview(false)}>Change plan</button>}
+            </div>
+            <p>Complete the payment on Razorpay, then return here for confirmation. You can cancel future renewals.</p>
+            <p className="text-xs text-muted-foreground">{PRICING_NOTE}</p>
             {plan.id === "GROWTH" && (
               <p className="text-xs text-muted-foreground">
                 Your bank may ask you to approve each renewal for this amount.
@@ -267,16 +341,16 @@ export function WorkspaceCheckout({ orgId, fallback = null }: { orgId: string; f
               />
               <span>
                 I agree to pay <strong>{total} per month</strong> for {plan.name}, including {catalog.gstPercent}%
-                GST, for up to 120 monthly payments unless cancelled. Usage above plan limits and paid add-ons are
+                GST, for up to 120 monthly payments unless cancelled. Additional seats and calling minutes are
                 billed separately from the first full calendar month.
               </span>
             </label>
-            <Button type="button" disabled={busy || consent !== terms} onClick={() => void start()}>
-              {resume ? "Resume" : "Subscribe"} with Razorpay
+            <Button className="h-12 w-full sm:w-auto" type="button" disabled={busy || consent !== terms} onClick={() => void start()}>
+              {busy ? "Checking…" : (resume ? "Continue" : "Pay") + " · " + total + " with Razorpay"}
             </Button>
           </>
         )}
-        {(waiting || resume) && (
+        {waiting && (
           <Button type="button" variant="outline" disabled={busy} onClick={() => void check()}>
             Check payment status
           </Button>

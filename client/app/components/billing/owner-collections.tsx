@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "~/stores/auth.store";
 import { apiClient } from "~/lib/api-client";
 import { Button } from "~/components/ui/button";
-import { formatMinor } from "./plan-cards";
+import { formatMinor, formatPrice } from "./plan-cards";
 import type { BillingPlansResponse } from "~/types/api";
 
 type Choice = "BASIC" | "GROWTH";
@@ -43,7 +43,7 @@ export function OwnerCollections({
   const open = current && ["NEW", "CONTACTED"].includes(current.status);
   const choice = selected ?? (open ? current.plan : "BASIC");
   const plan = catalog.plans.find((x) => x.id === choice);
-  const total = plan?.price && Math.round(plan.price.INR * (100 + catalog.gstPercent));
+  const total = plan?.price?.INR;
   const submit = async () => {
     const state = useAuthStore.getState();
     if (saving || state.currentOrgId !== orgId || state.impersonatedBy || state.user?.id !== userId) return;
@@ -88,7 +88,7 @@ export function OwnerCollections({
               <option value="BASIC">Basic</option>
               <option value="GROWTH">Growth</option>
             </select>
-            <span className="tabular-nums">{formatMinor(total, "INR")} monthly including GST</span>
+            <span className="tabular-nums">{formatPrice(total, "INR")} monthly + GST</span>
             <Button
               type="button"
               onClick={() => void submit()}
