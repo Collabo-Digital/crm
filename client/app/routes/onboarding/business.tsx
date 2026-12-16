@@ -121,7 +121,7 @@ function BusinessForm({ initial }: { initial: OnboardingBusinessProfile }) {
       exit={
         <Button variant="outline" disabled={busy} onClick={() => void step.exit({ businessProfile: profile })}>
           {step.isLeaving && <Loader2 className="animate-spin" aria-hidden />}
-          Save & exit
+          Save & sign out
         </Button>
       }
       footer={
@@ -140,7 +140,7 @@ function BusinessForm({ initial }: { initial: OnboardingBusinessProfile }) {
             )}
             <Button size="lg" className="h-11 px-5" disabled={busy} onClick={() => void handleContinue()}>
               {step.isCompleting && <Loader2 className="animate-spin" aria-hidden />}
-              Save & continue
+              Review plans
               {!step.isCompleting && <ArrowRight aria-hidden />}
             </Button>
           </div>

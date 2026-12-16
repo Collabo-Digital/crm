@@ -31,14 +31,14 @@ export interface ChannelProvider {
 
 /**
  * The messaging channels this deployment offers, from VITE_MESSAGING_CHANNELS
- * (a comma list; WhatsApp only when unset). Instagram and Messenger stay hidden
+ * (a comma list; WhatsApp only when unset). Instagram stays unavailable. Messenger stays hidden
  * until listed here, and the server refuses to connect them unless its
  * MESSAGING_CHANNELS lists them too.
  */
 export const MESSAGING_CHANNELS: ChannelPlatform[] = String(import.meta.env.VITE_MESSAGING_CHANNELS || "WHATSAPP")
   .split(",")
   .map((p) => p.trim().toUpperCase())
-  .filter(Boolean) as ChannelPlatform[];
+  .filter((p) => p && p !== "INSTAGRAM") as ChannelPlatform[];
 
 const MESSAGING_PLATFORMS: ChannelPlatform[] = ["WHATSAPP", "INSTAGRAM", "FACEBOOK"];
 
@@ -72,10 +72,10 @@ const ALL_PROVIDERS: ChannelProvider[] = [
     platform: "FACEBOOK",
     label: "Messenger",
     description:
-      "Connect your Facebook Pages to answer Messenger chats and Page comments. Instagram accounts linked to them connect too.",
+      "Connect your Facebook Pages to answer Messenger chats and Page comments.",
     maxConnections: null,
     connect: "facebook-login",
-    features: ["Messenger inbox", "Page comments", "Linked Instagram"],
+    features: ["Messenger inbox", "Page comments"],
   },
   {
     platform: "INSTAGRAM",

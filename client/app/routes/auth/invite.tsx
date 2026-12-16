@@ -215,7 +215,7 @@ export default function InvitePage() {
         <form onSubmit={handleAcceptExisting}>
           <p className="mb-4 text-sm text-muted-foreground">
             {isInfluencer
-              ? "Join this organization to connect your Instagram account and start collaborating."
+              ? "Join this workspace to start collaborating."
               : isAuthenticated
                 ? "You already have a Collabo account. Click below to join this workspace."
                 : "You already have a Collabo account. Enter your password to join this workspace."}

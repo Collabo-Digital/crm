@@ -71,11 +71,11 @@ describe('the recommended template pack', () => {
         }
     });
 
-    it('opens order and cart links on the app, and payment links on Razorpay', () => {
+    it('opens only order and bill links on the app, and payment links on Razorpay', () => {
         for (const { slot, variant } of collabo) {
             for (const b of variant.draft.buttons ?? []) {
                 if (b.type !== 'URL') continue;
-                const ok = b.url.startsWith(`${APP}/t/`) || b.url.startsWith(`${APP}/c/`) || b.url.startsWith(`${APP}/b/`) || b.url === 'https://rzp.io/{{1}}';
+                const ok = b.url.startsWith(`${APP}/t/`) || b.url.startsWith(`${APP}/b/`) || b.url === 'https://rzp.io/{{1}}';
                 expect([slot.key, b.url, ok]).toEqual([slot.key, b.url, true]);
             }
         }
@@ -108,9 +108,9 @@ describe('the recommended template pack', () => {
         expect(hasBillDocument(v1)).toBe(false);
     });
 
-    it('keeps every slot at version 1 but the till’s bill', () => {
-        expect(pack.filter((s) => slotVersion(s) !== 1).map((s) => [s.key, slotVersion(s)])).toEqual([['store_bill', 2]]);
-        expect(TEMPLATE_PACK_VERSION).toBe(2);
+    it('upgrades only the bill and direct Shopify reminders', () => {
+        expect(pack.filter((s) => slotVersion(s) !== 1).map((s) => [s.key, slotVersion(s)])).toEqual([['store_bill', 2], ['cart_reminder_1', 3], ['cart_reminder_2', 3], ['cart_reminder_3', 3]]);
+        expect(TEMPLATE_PACK_VERSION).toBe(3);
     });
 
     it('finds the variant a template was made from', () => {

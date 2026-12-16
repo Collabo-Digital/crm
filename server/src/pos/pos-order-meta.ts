@@ -5,6 +5,7 @@ export interface PosOrderMeta {
     storeId: string;
     roundOff: number;
     clientSaleId: string;
+    fingerprint?: string;
 }
 
 export function readPosMeta(metadata: Prisma.JsonValue | null | undefined): PosOrderMeta | null {
@@ -15,6 +16,7 @@ export function readPosMeta(metadata: Prisma.JsonValue | null | undefined): PosO
     return {
         storeId: typeof p.storeId === 'string' ? p.storeId : '',
         roundOff: typeof p.roundOff === 'number' ? p.roundOff : 0,
+        ...(typeof p.fingerprint === 'string' ? { fingerprint: p.fingerprint } : {}),
         clientSaleId: typeof p.clientSaleId === 'string' ? p.clientSaleId : '',
     };
 }

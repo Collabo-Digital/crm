@@ -40,8 +40,18 @@ export class ConsentService {
                 occurredAt: at,
             },
         });
-        await tx.channelContact.update({
-            where: { id: contact.id },
+        // Webhook workers race and can replay old preferences. Compare both
+        // clocks in the UPDATE itself. STOP takes precedence at equal times.
+        const until = type === ConsentType.OPT_OUT ? { lte: at } : { lt: at };
+        await tx.channelContact.updateMany({
+            where: {
+                id: contact.id,
+                organizationId: contact.organizationId,
+                AND: [
+                    { OR: [{ optInAt: null }, { optInAt: until }] },
+                    { OR: [{ optedOutAt: null }, { optedOutAt: until }] },
+                ],
+            },
             data:
                 type === ConsentType.OPT_OUT
                     ? { optedOutAt: at, optOutSource: source }

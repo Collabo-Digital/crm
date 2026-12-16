@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CommerceEventsService } from './commerce-events.service';
+import { shopifyRecoveryUrl } from './shopify-recovery';
 import { parseCheckout } from './checkout.util';
 
 /** A checkout quiet this long without an order is abandoned: the first cart reminder goes out then. */
@@ -30,7 +31,7 @@ export class CheckoutService {
         if (!c) return;
         const data = {
             token: c.token,
-            recoveryUrl: c.recoveryUrl,
+            recoveryUrl: shopifyRecoveryUrl(c.recoveryUrl),
             phone: c.phone,
             email: c.email,
             firstName: c.firstName,
@@ -73,24 +74,49 @@ export class CheckoutService {
             .catch(() => undefined);
     }
 
-    @Cron(CronExpression.EVERY_10_MINUTES)
+    // Multiple instances may scan the same page. The conditional claim wins
+    // once and checks that neither a buyer nor a webhook touched the checkout.
+    private sweeping = false;
+
+    @Cron(CronExpression.EVERY_MINUTE)
     async sweep(now = new Date()): Promise<number> {
-        const due = await this.prisma.checkout.findMany({
-            where: {
-                completedAt: null,
-                abandonedAt: null,
-                recoveryUrl: { not: null },
-                phone: { not: null },
-                updatedAt: { lt: new Date(now.getTime() - ABANDONED_AFTER_MS), gt: new Date(now.getTime() - RECOVER_WITHIN_MS) },
-            },
-            take: 200,
-        });
+        if (this.sweeping) return 0;
+        this.sweeping = true;
+        try {
+            return await this.drain(now);
+        } finally {
+            this.sweeping = false;
+        }
+    }
+
+    private async drain(now: Date): Promise<number> {
         let raised = 0;
-        for (const checkout of due) {
-            // Claim it first, so two sweeps never raise it twice.
-            const { count } = await this.prisma.checkout.updateMany({ where: { id: checkout.id, abandonedAt: null }, data: { abandonedAt: now } });
-            if (!count) continue;
-            raised += await this.events.checkoutAbandoned(checkout);
+        const batchSize = 200;
+        const started = Date.now();
+        for (let page = 0; page < 10 && Date.now() - started < 45_000; page++) {
+            const due = await this.prisma.checkout.findMany({
+                where: {
+                    completedAt: null,
+                    abandonedAt: null,
+                    recoveryUrl: { not: null },
+                    channel: { platform: 'SHOPIFY', status: 'CONNECTED', isEnabled: true },
+                    phone: { not: null },
+                    updatedAt: { lt: new Date(now.getTime() - ABANDONED_AFTER_MS), gt: new Date(now.getTime() - RECOVER_WITHIN_MS) },
+                },
+                orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+                take: batchSize,
+            });
+            for (let i = 0; i < due.length; i += 4) {
+                const counts = await Promise.all(due.slice(i, i + 4).map(async (checkout) => {
+                    const { count } = await this.prisma.checkout.updateMany({
+                        where: { id: checkout.id, updatedAt: checkout.updatedAt, completedAt: null, abandonedAt: null },
+                        data: { abandonedAt: now },
+                    });
+                    return count ? this.events.checkoutAbandoned(checkout) : 0;
+                }));
+                raised += counts.reduce((n, count) => n + count, 0);
+            }
+            if (due.length < batchSize) break;
         }
         if (raised) this.logger.log(`Raised ${raised} abandoned-checkout events`);
         return raised;

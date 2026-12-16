@@ -1,24 +1,14 @@
 import { Navigate } from "react-router";
 import { useAuthStore } from "~/stores/auth.store";
 import { getLandingPath } from "~/lib/sections";
+import ProductPage from "./public/product";
 
-/**
- * Home page (/) — pure redirect, no UI.
- *
- * - Authenticated with orgs → /dashboard
- * - Authenticated without orgs → /onboarding (the setup wizard)
- * - Not authenticated → /auth/login
- */
+export { meta } from "./public/product";
+
+// Keep the existing signed-in landing behaviour, including role-specific paths.
 export default function Home() {
-  const { isAuthenticated, organizations } = useAuthStore();
-
-  if (isAuthenticated && organizations.length > 0) {
-    return <Navigate to={getLandingPath()} replace />;
-  }
-
-  if (isAuthenticated) {
-    return <Navigate to="/onboarding" replace />;
-  }
-
-  return <Navigate to="/auth/login" replace />;
+  const signedIn = useAuthStore((s) => s.isAuthenticated);
+  const hasWorkspace = useAuthStore((s) => s.organizations.length > 0);
+  if (signedIn) return <Navigate to={hasWorkspace ? getLandingPath() : "/onboarding"} replace />;
+  return <ProductPage />;
 }

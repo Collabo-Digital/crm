@@ -73,6 +73,10 @@ export class ShopifyPushProcessor extends WorkerHost {
           break;
         }
         case 'push-availability':
+          if (data.posOrderId) {
+            await this.pushService.pushPosStock(data.organizationId, data.posOrderId, priority);
+            break;
+          }
           await this.pushService.pushAvailability(
             data.organizationId,
             data.variantIds,

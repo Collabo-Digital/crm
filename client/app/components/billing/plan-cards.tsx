@@ -25,23 +25,22 @@ export function formatCount(n: number, currency: BillingCurrency): string {
 }
 
 export const PRICING_NOTE =
-  "Every plan has every feature. A conversation is 24 hours of WhatsApp messages with one customer, starting with the first message either way. Usage over your plan is billed after each month ends. WhatsApp's own message charges are paid to Meta directly, at Meta's rates.";
+  "Meta bills WhatsApp charges directly to your own account. Collabo adds no per-message fee, even after 2,000 sends. Extra seats and calling minutes are billed separately.";
 
 export function planFeatures(plan: PricingPlan, currency: BillingCurrency): string[] {
   const n = (v: number) => formatCount(v, currency);
   const fee = (m: Money) => formatPrice(m[currency], currency);
-  const { conversations, members, callingMinutes } = plan;
+  const { members, callingMinutes } = plan;
   return [
-    conversations.included === null || !conversations.fee
-      ? "No conversation fee"
-      : `${n(conversations.included)} conversations a month, then ${fee(conversations.fee)} each`,
+    plan.selfServe
+      ? `${n(plan.messages?.included ?? 2_000)} outgoing WhatsApp messages included each month`
+      : "Custom WhatsApp volume",
     members.included === null || !members.fee
       ? "Unlimited team members"
       : `${n(members.included)} team members, then ${fee(members.fee)} a month each`,
     callingMinutes.fee && callingMinutes.included !== null
       ? `${n(callingMinutes.included)} WhatsApp calling minutes, then ${fee(callingMinutes.fee)} a minute`
       : `${n(callingMinutes.included ?? 0)}+ WhatsApp calling minutes`,
-    ...(platformOffered("INSTAGRAM") ? [plan.instagram ? `Instagram: ${fee(plan.instagram)} a month per account` : "Instagram included"] : []),
     ...(platformOffered("FACEBOOK") ? ["Messenger included"] : []),
   ];
 }
@@ -89,8 +88,7 @@ export function PlanCards({ catalog, currency, selected, current, onSelect }: Pl
             key={plan.id}
             plan={plan}
             currency={currency}
-            gstPercent={catalog.gstPercent}
-            salesEmail={catalog.salesEmail}
+              salesEmail={catalog.salesEmail}
             selected={selected === plan.id}
             current={current === plan.id}
             unavailable={!!onSelect && plan.selfServe && !buyable}
@@ -105,7 +103,6 @@ export function PlanCards({ catalog, currency, selected, current, onSelect }: Pl
 interface PlanCardProps {
   plan: PricingPlan;
   currency: BillingCurrency;
-  gstPercent: number;
   salesEmail: string | null;
   selected: boolean;
   current: boolean;
@@ -113,13 +110,13 @@ interface PlanCardProps {
   onSelect?: () => void;
 }
 
-function PlanCard({ plan, currency, gstPercent, salesEmail, selected, current, unavailable, onSelect }: PlanCardProps) {
+function PlanCard({ plan, currency, salesEmail, selected, current, unavailable, onSelect }: PlanCardProps) {
   const body = (
     <>
       {plan.highlighted && (
         <span className="absolute -top-2.5 right-5 inline-flex items-center gap-1 rounded-full bg-[#084734] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#CEF17B]">
           <Sparkles className="size-3" aria-hidden />
-          Popular
+          Larger teams
         </span>
       )}
       <div className="flex items-start justify-between gap-3">
@@ -138,7 +135,7 @@ function PlanCard({ plan, currency, gstPercent, salesEmail, selected, current, u
             <span className="text-2xl font-bold text-foreground">{formatPrice(plan.price[currency], currency)}</span>
             <span className="text-sm text-muted-foreground">/month</span>
           </p>
-          <p className="text-[11px] text-muted-foreground">{currency === "INR" ? `+ ${gstPercent}% GST` : "Billed in US dollars"}</p>
+          <p className="text-[11px] text-muted-foreground">{currency === "INR" ? "GST extra at checkout" : "Billed in US dollars"}</p>
         </div>
       ) : (
         <div>

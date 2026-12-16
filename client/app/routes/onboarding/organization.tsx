@@ -1,3 +1,4 @@
+import { useAuthStore } from "~/stores/auth.store";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -39,6 +40,7 @@ function hasAnswers(draft: Partial<OrganizationFormValues>): boolean {
  */
 export default function OrganizationStepPage() {
   const { orgId, draft, completedSteps, onboarding } = useOnboardingWizard();
+  const email = useAuthStore((s) => s.user?.email ?? "");
   const org = useOrganization(orgId);
   const settings = useOrganizationSettings(!!orgId);
   const gstins = useQuery({
@@ -48,7 +50,7 @@ export default function OrganizationStepPage() {
   });
 
   const fromDraft = (): { values: OrganizationFormValues; resumed: boolean } => ({
-    values: { ...EMPTY_ORGANIZATION_FORM, timezone: detectTimezone(), ...draft.organization },
+    values: { ...EMPTY_ORGANIZATION_FORM, email, timezone: detectTimezone(), ...draft.organization },
     resumed: hasAnswers(draft.organization),
   });
   const [start, setStart] = useState(() => (orgId ? null : fromDraft()));

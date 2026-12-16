@@ -26,7 +26,7 @@ import type { DocImage, DocLine, DocumentModel } from './document-model';
 export interface BillReceipt {
     footer: string | null;
     store: { name: string; legalName: string | null; address: string | null; gstin: string | null };
-    order: { name: string; createdAt: string; staffName: string | null; storeName: string | null };
+    order: { closed?: string | null; name: string; createdAt: string; staffName: string | null; storeName: string | null };
     customer: { name: string | null; phone: string | null; gstin: string | null } | null;
     lines: Array<{ title: string; variantTitle: string | null; hsn: string | null; quantity: number; unitPrice: number; discount: number }>;
     totals: { subtotal: number; discount: number; roundOff: number; total: number; payable: number };
@@ -104,7 +104,9 @@ export function buildBillDocument(receipt: BillReceipt, context: BillContext): D
             dispatchFrom: null,
             logo: context.logo,
         },
-        status: settled
+        status: receipt.order.closed
+            ? { chip: { text: receipt.order.closed.toUpperCase(), tone: 'due' }, line: 'No payment due', amount: 0, note: null }
+            : settled
             ? {
                   chip: { text: 'PAID', tone: 'paid' },
                   line: receipt.payments.length ? `Paid on ${docDate(latest(receipt.payments.map((p) => new Date(p.at)))!, timeZone)}` : null,
@@ -145,7 +147,7 @@ export function buildBillDocument(receipt: BillReceipt, context: BillContext): D
             igst: 0,
             charges: tax > 0 ? [{ label: 'GST', amount: tax }] : [],
             roundOff: receipt.totals.roundOff,
-            grandLabel: 'Net payable',
+            grandLabel: receipt.order.closed ? 'Original bill total' : 'Net payable',
             grandTotal: payable,
             paid: settled ? null : receipt.paid,
             balanceDue: settled ? null : receipt.balanceDue,

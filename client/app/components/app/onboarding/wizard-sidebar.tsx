@@ -1,28 +1,22 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { useQuery } from "@tanstack/react-query";
 import { Check, CircleHelp } from "lucide-react";
 
 import { BrandLogo } from "~/components/app/brand-logo";
-import { CHANNEL_LABEL } from "~/components/app/channel-badge";
 import { HelpDialog } from "~/components/app/help-dialog";
-import { channelKeys } from "~/hooks/use-channel-queries";
 import { useOnboardingWizard } from "~/hooks/use-onboarding";
-import { useOrgInvites } from "~/hooks/use-org-queries";
 import { useOrganizationSettings } from "~/hooks/use-settings-queries";
-import { activeChannelsFor, CHANNEL_PROVIDERS } from "~/lib/channel-providers";
 import { businessSummary } from "~/lib/onboarding-business";
 import { onboardingStepPath, type OnboardingStep } from "~/lib/onboarding-steps";
 import { cn } from "~/lib/utils";
-import { channelService } from "~/services/channel.service";
 
-/** How far through the wizard the page on screen is, as the design counts it: step 2 of 6 is 33%. */
+/** How far through the wizard the page on screen is, as the design counts it: step 2 of 4 is 50%. */
 function useWizardProgress() {
-  const { steps, stepIndex } = useOnboardingWizard();
+  const { steps, stepIndex, onboarding } = useOnboardingWizard();
   const position = Math.max(stepIndex, 0);
   return {
     label: `Step ${position + 1} of ${steps.length} · ${steps[position].title}`,
-    percent: Math.round(((position + 1) / steps.length) * 100),
+    percent: Math.round(((onboarding?.status === "COMPLETED" ? steps.length : position) / steps.length) * 100),
   };
 }
 
@@ -46,13 +40,6 @@ export function WizardSidebar() {
   const { steps, stepIndex, completedSteps, audience, orgId, orgName, onboarding } = useOnboardingWizard();
   const { label, percent } = useWizardProgress();
   const { data: settings } = useOrganizationSettings(!!orgId);
-  // Read only once their step is done: that is when the sidebar has something to say about them.
-  const { data: channels } = useQuery({
-    queryKey: channelKeys.list(),
-    queryFn: () => channelService.list(),
-    enabled: !!orgId && completedSteps.has("channels"),
-  });
-  const { data: invites } = useOrgInvites(orgId, completedSteps.has("team"));
   const [helpOpen, setHelpOpen] = useState(false);
 
   /** What a finished step shows under its title: the answer, where there is a short one. */
@@ -64,17 +51,6 @@ export function WizardSidebar() {
     }
     if (step.id === "business" && onboarding) {
       return businessSummary(onboarding.progress.businessProfile) ?? step.subtitle;
-    }
-    if (step.id === "channels" && channels) {
-      const connected = CHANNEL_PROVIDERS.filter((provider) =>
-        activeChannelsFor(provider, channels).some((channel) => channel.connectionState === "CONNECTED"),
-      );
-      if (connected.length === 0) return "None connected yet";
-      return connected.length === 1 ? `${CHANNEL_LABEL[connected[0].platform]} connected` : `${connected.length} connected`;
-    }
-    if (step.id === "team" && invites) {
-      const invited = invites.filter((invite) => invite.status === "PENDING").length;
-      return invited === 0 ? "No one invited yet" : `${invited} invited`;
     }
     return step.subtitle;
   }

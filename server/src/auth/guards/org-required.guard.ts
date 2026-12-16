@@ -1,4 +1,7 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { PATH_METADATA } from '@nestjs/common/constants';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ACCESS_SELECT, workspaceActivation } from '../../organization/onboarding-data';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { NO_ORG_REQUIRED_KEY } from '../decorators/no-org-required.decorator';
@@ -45,6 +48,43 @@ export class OrgRequiredGuard implements CanActivate {
             );
         }
 
+        return true;
+    }
+}
+
+
+// Match route definitions, never a client-provided URL prefix. Public callbacks
+// and identity routes keep their existing independent verification.
+@Injectable()
+export class WorkspaceActivationGuard implements CanActivate {
+    constructor(private reflector: Reflector, private db: PrismaService) {}
+
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+        const targets = [context.getHandler(), context.getClass()];
+        if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, targets) ||
+            this.reflector.getAllAndOverride<boolean>(NO_ORG_REQUIRED_KEY, targets)) return true;
+        const req = context.switchToHttp().getRequest<{user?: JwtPayload; params?: {orgId?: string}}>();
+        const id = req.user?.orgId;
+        if (!id) return false;
+        const controller = Reflect.getMetadata(PATH_METADATA, context.getClass());
+        const action = Reflect.getMetadata(PATH_METADATA, context.getHandler());
+        if (['billing/usage', 'billing/workspace', 'billing/collections'].includes(controller)) return true;
+        if (controller === 'organization/settings' &&
+            ['/', 'store-profile', 'store-profile/logo'].includes(action)) return true;
+        if (controller === 'gst' && ['states', 'gstins', 'gstins/:id'].includes(action)) return true;
+
+        // Membership and invitation routes may address a workspace by path.
+        // Never let an active token unlock a different unpaid workspace.
+        const ids = new Set([id]);
+        if (req.params?.orgId) ids.add(req.params.orgId);
+        for (const organizationId of ids) {
+            const org = await this.db.organization.findUnique({
+                where: { id: organizationId }, select: { ...ACCESS_SELECT, deletedAt: true },
+            });
+            if (!org || org.deletedAt || workspaceActivation(org) !== 'ready') {
+                throw new ForbiddenException('Finish setup and confirm payment to use live workspace features.');
+            }
+        }
         return true;
     }
 }

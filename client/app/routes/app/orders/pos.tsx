@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { isAxiosError } from "axios";
@@ -53,6 +54,22 @@ const productName = (p: Pick<PosProduct, "title" | "variantTitle">) => `${p.titl
 
 type DialogName = "customer" | "custom" | "camera" | "approval" | "pay" | "collect" | "staff";
 
+interface HeldCart {
+  clientSaleId: string;
+  lines: PosCartLine[];
+  cartDiscount: PosDiscount | null;
+  savedAt: number;
+}
+
+function readCarts(key: string): HeldCart[] {
+  try {
+    const carts = JSON.parse(sessionStorage.getItem(key) ?? "[]") as HeldCart[];
+    return carts.filter(c => typeof c.clientSaleId === "string" && c.savedAt > Date.now() - 12 * 3600000 && Array.isArray(c.lines) && c.lines.length);
+  } catch {
+    return [];
+  }
+}
+
 interface Approval {
   token: string;
   expiresAt: string;
@@ -65,7 +82,7 @@ interface Approval {
  * Point of sale — the counter billing screen, after Shopify POS's cashier
  * flow: find items (search, scanner, camera, quick items, custom item),
  * build the cart, say who is buying, take payment in one or several methods,
- * then send, share or print the bill. The cart lives in this page only; the
+ * then send, share or print the bill. Item drafts survive a tab reload. The
  * server bills it once per clientSaleId however many times it is sent.
  *
  * On a phone the till is its own app: no app bar or tabs, a slim header, a
@@ -99,6 +116,10 @@ export default function PosPage() {
   }, [storeId, setup.error, data, orgId]);
 
   const chooseStore = (id: string) => {
+    if (lines.length || result) {
+      say({ text: "Hold or finish this bill before switching stores." });
+      return;
+    }
     saveStore(orgId, id);
     setStoreId(id);
   };
@@ -121,6 +142,7 @@ export default function PosPage() {
   const [cartDiscount, setCartDiscount] = useState<PosDiscount | null>(null);
   const [note, setNote] = useState("");
   const [customer, setCustomer] = useState<PosCartCustomer | null>(null);
+  const paymentAttempt = useRef<string | null>(null);
   const [clientSaleId, setClientSaleId] = useState(newClientSaleId);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [flash, setFlash] = useState<{ key: string; at: number } | null>(null);
@@ -137,7 +159,7 @@ export default function PosPage() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
 
-  const totals = useMemo(() => cartTotals(lines, cartDiscount, !!settings?.roundOff), [lines, cartDiscount, settings?.roundOff]);
+  const totals = useMemo(() => cartTotals(lines, cartDiscount, !!settings?.roundOff, data?.pricesIncludeTax), [lines, cartDiscount, settings?.roundOff, data?.pricesIncludeTax]);
   const approvalNeed = useMemo(() => (settings ? approvalNeeded(lines, cartDiscount, settings) : null), [lines, cartDiscount, settings]);
   const approvalValid =
     !!approval && !!approvalNeed && approval.signature === approvalNeed.signature && new Date(approval.expiresAt).getTime() > Date.now();
@@ -163,6 +185,33 @@ export default function PosPage() {
       window.removeEventListener("offline", off);
     };
   }, []);
+
+  // Only item drafts live in this tab. PINs, customer details, free-text
+  // notes, approvals and payments must never travel with a held cart.
+  const draftKey = orgId && user?.id && activeStore && !locked && canSell
+    ? ["pos-cart-v1", orgId, user.id, activeStore.id].join("/") : null;
+  const [held, setHeld] = useState<HeldCart[]>([]);
+  const [draftFailed, setDraftFailed] = useState(false);
+  useEffect(() => {
+    setHeld(draftKey ? readCarts(draftKey) : []);
+    setDraftFailed(false);
+  }, [draftKey]);
+  useEffect(() => {
+    if (!draftKey) return;
+    const previous = readCarts(draftKey);
+    const other = previous.filter(c => c.clientSaleId !== clientSaleId);
+    if (!lines.length && previous.length === other.length) return;
+    const next = lines.length && !result
+      ? [...other, { clientSaleId, lines, cartDiscount, savedAt: Date.now() }]
+      : other;
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify(next));
+      setDraftFailed(false);
+      setHeld(next);
+    } catch {
+      setDraftFailed(true);
+    }
+  }, [draftKey, lines, cartDiscount, clientSaleId, result]);
 
   // ── Focus: the search box holds focus whenever nothing else does, so a
   // scanner always types somewhere. Only with a mouse: on a touch screen it
@@ -205,6 +254,7 @@ export default function PosPage() {
     setNote("");
     setCustomer(null);
     setApproval(null);
+    paymentAttempt.current = null;
     setClientSaleId(newClientSaleId());
     setResult(null);
     setSaleError(null);
@@ -278,7 +328,7 @@ export default function PosPage() {
       } catch (error) {
         beep(false);
         const text = serverMessage(error, "No product has this barcode or SKU.");
-        setNotice({ ok: false, text, at: Date.now() });
+        setNotice({ ok: false, text, at: Date.now(), search: text.includes("Multiple products") ? code : undefined });
         setLastScan({ ok: false, text, at: Date.now() });
       } finally {
         setScanning((n) => n - 1);
@@ -420,11 +470,48 @@ export default function PosPage() {
     return true;
   };
 
+  const [params, setParams] = useSearchParams();
+  const recallId = params.get("collect");
+  useEffect(() => {
+    if (!recallId || locked || !canSell || !settings) return;
+    let current = true;
+    void posService.recall(recallId).then((bill) => {
+      if (!current) return;
+      setResult(bill);
+      if (bill.balanceDue > 0) setDialog("collect");
+    }).catch((error) => {
+      if (current) setNotice({ ok: false, text: serverMessage(error, "Unable to open this bill."), at: Date.now() });
+    }).finally(() => {
+      if (current) setParams({}, { replace: true });
+    });
+    return () => { current = false; };
+  }, [recallId, locked, canSell, settings, setParams]);
+
+  const [quote, setQuote] = useState<Awaited<ReturnType<typeof posService.quote>> | null>(null);
+  useEffect(() => {
+    setQuote(null);
+    if (dialog !== "pay" || locked) return;
+    let current = true;
+    void posService.quote({
+      clientSaleId, storeId: activeStore?.id, customer: saleCustomer(customer), lines: saleLines(lines),
+      cartDiscount: cartDiscount ?? undefined, payments: [], staffToken: staff?.staffToken,
+    }).then((next) => {
+      if (current) setQuote(next);
+    }).catch((error) => {
+      if (!current) return;
+      setDialog(null);
+      setNotice({ ok: false, text: serverMessage(error, "Unable to check the final total. Reconnect and try again."), at: Date.now() });
+    });
+    return () => { current = false; };
+  }, [dialog, locked, clientSaleId, activeStore?.id, customer, lines, cartDiscount, staff?.staffToken]);
+
   const submitSale = (payments: PosPaymentInput[]) => {
+    if (!quote) return;
     setSaleError(null);
     createSale.mutate(
       {
         clientSaleId,
+        quoteId: quote.quoteId,
         storeId: activeStore?.id,
         customer: saleCustomer(customer),
         lines: saleLines(lines),
@@ -449,10 +536,12 @@ export default function PosPage() {
   const submitCollect = ([payment]: PosPaymentInput[]) => {
     if (!result) return;
     setSaleError(null);
+    paymentAttempt.current ??= newClientSaleId();
     collect.mutate(
-      { orderId: result.orderId, ...payment, staffToken: staff?.staffToken },
+      { orderId: result.orderId, clientPaymentId: paymentAttempt.current, ...payment, staffToken: staff?.staffToken },
       {
         onSuccess: (r) => {
+          paymentAttempt.current = null;
           setResult(r);
           setDialog(null);
           say({ text: r.balanceDue > 0 ? `${inr(r.paid)} paid so far.` : "The bill is fully paid." });
@@ -759,6 +848,33 @@ export default function PosPage() {
       </div>
 
       {banners}
+      {draftKey && !result && (
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto px-2 text-caption md:px-0">
+          {draftFailed && <span role="alert">Draft storage unavailable. Keep this tab open.</span>}
+          {lines.length > 0 && (
+            <Button variant="outline" disabled={draftFailed || !!dialog || createSale.isPending} onClick={() => {
+              if ((customer || note) && !window.confirm("Hold items and discounts only? Re-enter customer details and notes when you resume.")) return;
+              newSale();
+              say({ text: "Items held in this tab for 12 hours. Stock is not reserved." });
+            }}>Hold items</Button>
+          )}
+          {held.filter(c => c.clientSaleId !== clientSaleId).map(c => (
+            <Button variant="outline" key={c.clientSaleId} disabled={!!lines.length || !!dialog} onClick={() => {
+              if (c.savedAt <= Date.now() - 12 * 3600000) {
+                setHeld(readCarts(draftKey));
+                return;
+              }
+              setClientSaleId(c.clientSaleId);
+              setCartDiscount(c.cartDiscount);
+              setLines(c.lines);
+              setNote("");
+              setCustomer(null);
+              setApproval(null);
+              say({ text: "Items restored. Recheck the customer and any payments before charging." });
+            }}>Resume {billRef(c.clientSaleId)} · {c.lines.length} lines</Button>
+          ))}
+        </div>
+      )}
       {body}
 
       {!cartOpen && (
@@ -848,11 +964,18 @@ export default function PosPage() {
               )}
             </DialogContent>
           </Dialog>
+          {dialog === "pay" && !quote && (
+            <PosScreen open onOpenChange={() => setDialog(null)} title="Checking total" description="Confirming price, GST and rounding">
+              <p role="status" className="p-5">Checking prices and GST…</p>
+            </PosScreen>
+          )}
           <PaymentDialog
-            open={dialog === "pay"}
+            open={dialog === "pay" && !!quote && !locked}
+            tax={quote?.tax}
+            roundOff={quote?.roundOff}
             onOpenChange={(open) => setDialog(open ? "pay" : null)}
             mode="sale"
-            due={totals.payable}
+            due={quote?.payable ?? 0}
             billRef={ref}
             upi={upi}
             canManage={canManage}

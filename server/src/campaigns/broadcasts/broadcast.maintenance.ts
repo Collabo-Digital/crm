@@ -110,8 +110,8 @@ export class BroadcastMaintenance {
             });
         }
         await this.prisma.broadcast.updateMany({
-            where: { id: b.id, status: BroadcastStatus.SENDING },
-            data: { status: BroadcastStatus.COMPLETED, completedAt: now },
+            where: { id: b.id, status: BroadcastStatus.SENDING, recipients: { none: { status: { in: [R.PENDING, R.QUEUED] } } } },
+            data: { status: BroadcastStatus.COMPLETED, completedAt: now, failureReason: null },
         });
     }
 }

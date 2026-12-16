@@ -1,3 +1,4 @@
+import type { Organization } from '@prisma/client';
 import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
 
@@ -135,4 +136,33 @@ export function applyOnboardingUpdate(
         },
         finished: isFinishing,
     };
+}
+
+// Only new self-service workspaces carry this server-owned policy. The wizard
+// accepts a strict update schema and never accepts a policy from the browser.
+export const PAID_SETUP = { activationPolicy: 'paid-v1' } as const;
+
+export function requiresActivation(data: unknown) {
+    return !!data && typeof data === 'object' && 'activationPolicy' in data &&
+        data.activationPolicy === PAID_SETUP.activationPolicy;
+}
+
+export const ACCESS_SELECT = {
+    onboardingStatus: true, onboardingData: true, billingProvider: true,
+    subscriptionStatus: true, externalSubscriptionId: true, subscriptionPaidAt: true,
+    currentPeriodEnd: true,
+} as const;
+
+type WorkspaceAccess = Pick<Organization, keyof typeof ACCESS_SELECT>;
+
+export function hasPaidCycle(org: WorkspaceAccess) {
+    return org.billingProvider === 'RAZORPAY' && !!org.externalSubscriptionId &&
+        org.subscriptionStatus === 'ACTIVE' && !!org.subscriptionPaidAt &&
+        (!org.currentPeriodEnd || org.currentPeriodEnd.getTime() > Date.now());
+}
+
+export function workspaceActivation(org: WorkspaceAccess) {
+    if (!requiresActivation(org.onboardingData)) return 'ready';
+    if (org.onboardingStatus !== 'COMPLETED') return 'setup';
+    return hasPaidCycle(org) ? 'ready' : 'payment';
 }

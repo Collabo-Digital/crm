@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { orgService } from "~/services/org.service";
+import { orgKeys } from "~/hooks/use-org-queries";
+import { WorkspaceCheckout } from "~/components/billing/workspace-checkout";
 import { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { RotateCw } from "lucide-react";
@@ -112,7 +116,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   // One frame while the effect above points `currentOrgId` at the token's org.
   if (currentOrgId !== shownOrgId) return null;
 
-  return <>{children}</>;
+  if (!shownOrgId || location.pathname.startsWith("/admin/")) return <>{children}</>;
+  return <ActivationBoundary key={shownOrgId} orgId={shownOrgId}>{children}</ActivationBoundary>;
 }
 
 /** The switch in flight, so a remount (or React's dev double effect) joins it rather than minting a second token pair. */
@@ -140,4 +145,44 @@ function scopeSessionTo(orgId: string): Promise<void> {
     });
   scoping = { key, promise };
   return promise;
+}
+
+/** UI mirrors the API gate. A pending workspace only exposes recovery and setup. */
+function ActivationBoundary({ orgId, children }: { orgId: string; children: React.ReactNode }) {
+  const memberships = useAuthStore((s) => s.organizations);
+  const [switchError, setSwitchError] = useState(false);
+  const org = useQuery({
+    queryKey: orgKeys.detail(orgId),
+    queryFn: () => orgService.get(orgId),
+    refetchOnMount: "always",
+    retry: 1,
+  });
+  if (org.isPending || (!org.isFetchedAfterMount && org.isFetching))
+    return <p role="status" className="p-8 text-center">Opening your workspace…</p>;
+  const state = org.data?.activation;
+  if (org.data && (!state || state === "ready")) return <>{children}</>;
+  const owner = org.data?.role === "OWNER";
+  if (owner && state === "setup") return <Navigate to="/onboarding" replace />;
+  return (
+    <main className="mx-auto max-w-4xl space-y-5 px-5 py-12">
+      <h1 className="font-heading text-page-title">{org.data?.name ?? "Workspace unavailable"}</h1>
+      <p role="status">
+        {!org.data ? "We couldn't check your access. Please try again."
+          : owner ? "Your workspace is on hold. Check your payment status to restore access."
+          : "Ask the workspace owner to finish activation. Your membership is saved."}
+      </p>
+      {owner && state === "payment" && <WorkspaceCheckout orgId={orgId} />}
+      <div className="flex flex-wrap gap-3">
+        <Button onClick={() => void org.refetch()} disabled={org.isFetching}>Recheck access</Button>
+        {memberships.filter((m) => m.organization.id !== orgId).map((m) => (
+          <Button key={m.organization.id} variant="outline"
+            onClick={() => void scopeSessionTo(m.organization.id).catch(() => setSwitchError(true))}>
+            Switch to {m.organization.name}
+          </Button>
+        ))}
+        <Button variant="ghost" onClick={() => void signOut()}>Sign out</Button>
+      </div>
+      {switchError && <p role="alert">Could not switch workspaces. Please try again.</p>}
+    </main>
+  );
 }

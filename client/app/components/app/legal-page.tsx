@@ -27,6 +27,12 @@ export function LegalPage({ title, updated, children }: { title: string; updated
           <div className="space-y-6 text-body">{children}</div>
         </article>
         <nav className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-caption text-muted-foreground">
+          <Link to="/product" className="underline-offset-2 hover:underline">Product</Link>
+          <Link to="/pricing" className="underline-offset-2 hover:underline">Pricing</Link>
+          <Link to="/activation" className="underline-offset-2 hover:underline">Service activation</Link>
+          <Link to="/shipping" className="underline-offset-2 hover:underline">Shipping and exchange</Link>
+          <Link to="/refunds" className="underline-offset-2 hover:underline">Cancellation and refunds</Link>
+          <Link to="/contact" className="underline-offset-2 hover:underline">Contact</Link>
           <Link to="/privacy" className="underline-offset-2 hover:underline">Privacy policy</Link>
           <Link to="/terms" className="underline-offset-2 hover:underline">Terms of service</Link>
           <Link to="/data-deletion" className="underline-offset-2 hover:underline">Data deletion</Link>

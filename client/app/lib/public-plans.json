@@ -1,0 +1,96 @@
+{
+  "gstPercent": 18,
+  "plans": [
+    {
+      "id": "BASIC",
+      "name": "Basic",
+      "tagline": "For brands starting to sell and support on WhatsApp.",
+      "price": {
+        "INR": 5000,
+        "USD": 59
+      },
+      "selfServe": true,
+      "conversations": {
+        "included": null,
+        "fee": null
+      },
+      "members": {
+        "included": 5,
+        "fee": {
+          "INR": 1000,
+          "USD": 12
+        }
+      },
+      "callingMinutes": {
+        "included": 1000,
+        "fee": {
+          "INR": 0.35,
+          "USD": 0.004
+        }
+      },
+      "instagram": null,
+      "messages": {
+        "included": 2000,
+        "fee": null
+      }
+    },
+    {
+      "id": "GROWTH",
+      "name": "Growth",
+      "tagline": "For larger teams handling more calls and shared inboxes.",
+      "price": {
+        "INR": 15000,
+        "USD": 179
+      },
+      "highlighted": true,
+      "selfServe": true,
+      "conversations": {
+        "included": null,
+        "fee": null
+      },
+      "members": {
+        "included": 10,
+        "fee": {
+          "INR": 800,
+          "USD": 10
+        }
+      },
+      "callingMinutes": {
+        "included": 2000,
+        "fee": {
+          "INR": 0.25,
+          "USD": 0.003
+        }
+      },
+      "instagram": null,
+      "messages": {
+        "included": 2000,
+        "fee": null
+      }
+    },
+    {
+      "id": "ADVANCE",
+      "name": "Enterprise",
+      "tagline": "For high volumes and custom needs, on a contract that fits.",
+      "price": null,
+      "selfServe": false,
+      "conversations": {
+        "included": null,
+        "fee": null
+      },
+      "members": {
+        "included": null,
+        "fee": null
+      },
+      "callingMinutes": {
+        "included": 4000,
+        "fee": null
+      },
+      "instagram": null,
+      "messages": {
+        "included": null,
+        "fee": null
+      }
+    }
+  ]
+}

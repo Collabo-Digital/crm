@@ -75,7 +75,7 @@ export interface AudienceMember {
 export function skipReason(m: AudienceMember, opts: { marketing: boolean; requireOptIn: boolean }): SkipReason | null {
     if (m.blockedAt) return 'blocked';
     if (opts.marketing && m.optedOutAt) return 'opted_out';
-    if (opts.requireOptIn && (!m.optInAt || m.optedOutAt)) return 'no_opt_in';
+    if ((opts.marketing || opts.requireOptIn) && (!m.optInAt || m.optedOutAt)) return 'no_opt_in';
     if (!m.waId && !/^[A-Z]{2}\./.test(m.externalId)) return 'no_whatsapp_id';
     if (m.excluded) return 'excluded';
     if (m.alreadyReceived) return 'already_received';

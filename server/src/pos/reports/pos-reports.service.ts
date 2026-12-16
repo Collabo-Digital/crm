@@ -53,10 +53,13 @@ export class PosReportsService {
       THEN o."exchange_rate"
     END`;
 
+    const collected = Prisma.sql`p."created_at" >= ${window.from}::timestamptz AT TIME ZONE 'UTC'
+      AND p."created_at" < ${window.to}::timestamptz AT TIME ZONE 'UTC'`;
     const [orders, payments, products] = await Promise.all([
       this.prisma.$queryRaw<PosOrderRow[]>`
         SELECT
           o."id",
+          (jsonb_typeof(o."metadata"->'posStockPending') = 'object') AS pending_stock,
           to_char(${PLACED_AT} AT TIME ZONE 'UTC' AT TIME ZONE ${window.timezone}, 'YYYY-MM-DD') AS day,
           o."dispatch_warehouse_id" AS store_id,
           o."pos_staff_id"          AS staff_id,
@@ -75,10 +78,23 @@ export class PosReportsService {
         FROM "orders" o
         WHERE ${scope}`,
       this.prisma.$queryRaw<PosPaymentRow[]>`
-        SELECT p."order_id", p."method"::text AS method, p."amount"::float8 AS amount
+        SELECT p."order_id", p."method"::text AS method, p."amount"::float8 AS amount,
+          (${fx})::float8 AS fx, (${collected}) AS collected
         FROM "order_payments" p
         JOIN "orders" o ON o."id" = p."order_id"
-        WHERE ${scope}`,
+        WHERE ( ${scope} ) OR (
+          p."organization_id" = ${orgId} AND o."organization_id" = ${orgId}
+          AND o."pos_sale" AND o."deleted_at" IS NULL AND ${collected}
+          ${query.storeId ? Prisma.sql`AND o."dispatch_warehouse_id" = ${query.storeId}` : Prisma.empty}
+        )
+        UNION ALL
+        SELECT r."order_id", 'REFUND', r."amount"::float8, (${fx})::float8, true
+        FROM "order_refunds" r
+        JOIN "orders" o ON o."id" = r."order_id"
+        WHERE o."organization_id" = ${orgId} AND o."pos_sale" AND o."deleted_at" IS NULL
+          AND COALESCE(r."processed_at", r."created_at") >= ${window.from}::timestamptz AT TIME ZONE 'UTC'
+          AND COALESCE(r."processed_at", r."created_at") < ${window.to}::timestamptz AT TIME ZONE 'UTC'
+          ${query.storeId ? Prisma.sql`AND o."dispatch_warehouse_id" = ${query.storeId}` : Prisma.empty}`,
       // Grouped here rather than in Node: a month of bills is tens of
       // thousands of lines, and the answer is ten rows.
       this.prisma.$queryRaw<PosProductRow[]>`
@@ -128,6 +144,7 @@ export class PosReportsService {
         storeNames: new Map(stores.map((s) => [s.id, s.name] as const)),
         staffNames: new Map(staff.map((s) => [s.id, s.name] as const)),
       }),
+      pendingStock: orders.filter(o => o.pending_stock).map(o => o.id),
       topProducts: toTopProducts(products),
     };
   }

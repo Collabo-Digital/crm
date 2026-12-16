@@ -160,7 +160,7 @@ function Bill({ bill: r }: { bill: PosReceipt }) {
           <span className="text-section">Total</span>
           <span className="font-heading text-subhead tabular-nums">{inr(r.totals.payable)}</span>
         </div>
-        {taxed && <p className="text-caption text-muted-foreground">Prices include GST.</p>}
+        {taxed && <p className="text-caption text-muted-foreground">{r.pricesIncludeTax === false ? "GST added to the item prices." : "Prices include GST."}</p>}
       </section>
 
       {r.gstSummary.length > 0 && (
@@ -204,7 +204,7 @@ function Bill({ bill: r }: { bill: PosReceipt }) {
       <section className="space-y-2 border-b px-5 py-4" aria-label="Payments">
         <h2 className="text-label">Payment</h2>
         {r.payments.length === 0 ? (
-          <p className="text-caption text-muted-foreground">Not paid yet.</p>
+          <p className="text-caption text-muted-foreground">{r.order.closed ? "No payment recorded." : "Not paid yet."}</p>
         ) : (
           <ul className="space-y-1.5 text-body">
             {r.payments.map((p, i) => (
@@ -220,6 +220,7 @@ function Bill({ bill: r }: { bill: PosReceipt }) {
             ))}
           </ul>
         )}
+        {r.order.closed && <p className="text-center font-bold">{r.order.closed} · No payment due</p>}
         {r.balanceDue > 0 && (
           <div className="flex items-baseline justify-between rounded-xl bg-warning-subtle px-3 py-2 text-warning-strong">
             <span className="text-label">Balance due</span>

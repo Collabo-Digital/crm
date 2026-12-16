@@ -27,7 +27,7 @@ import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { UserThrottlerGuard } from './auth/user-throttler.guard';
 import { RolesGuard } from './auth/roles.guard';
-import { OrgRequiredGuard } from './auth/guards/org-required.guard';
+import { OrgRequiredGuard, WorkspaceActivationGuard } from './auth/guards/org-required.guard';
 import { VendorAccessGuard } from './auth/guards/vendor-access.guard';
 import { InfluencerAccessGuard } from './auth/guards/influencer-access.guard';
 import { PermissionsGuard } from './auth/guards/permissions.guard';
@@ -161,6 +161,7 @@ import { PackingModule } from './packing/packing.module';
     // Per-member section access (@RequireSection) — same allow-by-default shape.
     { provide: APP_GUARD, useClass: SectionAccessGuard },
     { provide: APP_GUARD, useClass: SuperAdminGuard },
+    { provide: APP_GUARD, useClass: WorkspaceActivationGuard },
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_FILTER, useClass: PrismaExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },

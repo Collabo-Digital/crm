@@ -1,3 +1,8 @@
+import { TeamSandbox } from './team-sandbox';
+import { AdminCollectionsController, OwnerCollectionsController } from './collections.controller';
+import { SubscriptionLedger } from './subscription-ledger';
+import { WorkspaceCheckoutController } from './workspace-checkout.controller';
+import { WorkspaceCheckoutService } from './workspace-checkout.service';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -14,8 +19,25 @@ import { RazorpayWebhookController } from './webhooks/razorpay-webhook.controlle
 
 @Module({
     imports: [ConfigModule, PrismaModule],
-    controllers: [BillingController, BillingUsageController, RazorpayWebhookController],
-    providers: [BillingService, RazorpayService, BillingReconciler, UsageMeter, UsageService, UsageBillingService],
+    controllers: [
+        AdminCollectionsController,
+        OwnerCollectionsController,
+        WorkspaceCheckoutController,
+        BillingController,
+        BillingUsageController,
+        RazorpayWebhookController,
+    ],
+    providers: [
+        TeamSandbox,
+        SubscriptionLedger,
+        WorkspaceCheckoutService,
+        BillingService,
+        RazorpayService,
+        BillingReconciler,
+        UsageMeter,
+        UsageService,
+        UsageBillingService,
+    ],
     exports: [BillingService, UsageMeter],
 })
-export class BillingModule { }
+export class BillingModule {}

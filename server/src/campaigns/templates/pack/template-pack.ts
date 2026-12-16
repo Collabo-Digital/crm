@@ -27,7 +27,7 @@ import { storeLinkPrefix } from '../../../commerce/store-links';
  * approved older one keeps sending.
  */
 
-export const TEMPLATE_PACK_VERSION = 2;
+export const TEMPLATE_PACK_VERSION = 3;
 
 export type PackSet = 'core' | 'payment' | 'online_store';
 
@@ -113,12 +113,13 @@ const FIRST_NAME = '{{first_name|there}}';
 
 /**
  * The pack, with link buttons on `frontendUrl` (the app's own address: bills,
- * order tracking and carts open there). Razorpay buttons stay on rzp.io:
+ * and order tracking open there). Razorpay buttons stay on rzp.io:
  * WhatsApp shows them as a payment card only when they are not redirected.
  */
 export function templatePack(frontendUrl: string): PackSlot[] {
     const track = `${storeLinkPrefix(frontendUrl, 'order')}{{1}}`;
-    const cart = `${storeLinkPrefix(frontendUrl, 'cart')}{{1}}`;
+    // The checkout may use a merchant domain. Preserve Shopify’s entire signed URL.
+    const checkout_url = 'https://example.myshopify.com/123/checkouts/abc/recover?key=sample';
     return [
         {
             key: 'order_confirmed',
@@ -460,6 +461,7 @@ export function templatePack(frontendUrl: string): PackSlot[] {
         },
         {
             key: 'cart_reminder_1',
+            version: 3,
             set: 'online_store',
             category: 'MARKETING',
             title: 'Cart reminder 1',
@@ -471,23 +473,24 @@ export function templatePack(frontendUrl: string): PackSlot[] {
                         parameterFormat: 'NAMED',
                         header: { format: 'TEXT', text: 'Your cart is saved' },
                         body: {
-                            text: 'Hi {{first_name}}, you left {{cart_items}} in your cart. Your total is {{cart_total}}. Tap below to finish your order in a few seconds.',
-                            examples: { first_name: 'Ananya', cart_items: 'Linen kurta × 2', cart_total: '₹2,499' },
+                            text: 'Hi {{first_name}}, you left {{cart_items}} in your cart. Your total is {{cart_total}}. Use your saved checkout link to complete your order: {{checkout_url}} Reply here if you need help.',
+                            examples: { first_name: 'Ananya', cart_items: 'Linen kurta × 2', cart_total: '₹2,499', checkout_url },
                         },
                         footer: 'Tap Stop promotions to opt out',
-                        buttons: [{ type: 'URL', text: 'Return to cart', url: cart, example: TOKEN_EXAMPLE }, STOP_BUTTON],
+                        buttons: [STOP_BUTTON],
                     },
                     values: {
                         'body.first_name': '{{first_name|there}}',
                         'body.cart_items': '{{checkout.items}}',
                         'body.cart_total': '{{checkout.total}}',
-                        'button.0': '{{checkout.cart_path}}',
+                        'body.checkout_url': '{{checkout.url}}',
                     },
                 },
             ],
         },
         {
             key: 'cart_reminder_2',
+            version: 3,
             set: 'online_store',
             category: 'MARKETING',
             title: 'Cart reminder 2',
@@ -498,18 +501,19 @@ export function templatePack(frontendUrl: string): PackSlot[] {
                     draft: {
                         parameterFormat: 'NAMED',
                         body: {
-                            text: 'Hi {{first_name}}, your cart is still saved for you. If you have a question about sizes, delivery or payment, just reply here. You can complete your order with the button below.',
-                            examples: { first_name: 'Ananya' },
+                            text: 'Hi {{first_name}}, your cart is still saved for you. If you have a question about sizes, delivery or payment, just reply here. Complete your order here: {{checkout_url}} We are happy to help.',
+                            examples: { first_name: 'Ananya', checkout_url },
                         },
                         footer: 'Tap Stop promotions to opt out',
-                        buttons: [{ type: 'URL', text: 'Return to cart', url: cart, example: TOKEN_EXAMPLE }, STOP_BUTTON],
+                        buttons: [STOP_BUTTON],
                     },
-                    values: { 'body.first_name': '{{first_name|there}}', 'button.0': '{{checkout.cart_path}}' },
+                    values: { 'body.first_name': '{{first_name|there}}', 'body.checkout_url': '{{checkout.url}}' },
                 },
             ],
         },
         {
             key: 'cart_reminder_3',
+            version: 3,
             set: 'online_store',
             category: 'MARKETING',
             title: 'Cart reminder 3 (with a discount)',
@@ -520,14 +524,13 @@ export function templatePack(frontendUrl: string): PackSlot[] {
                     draft: {
                         parameterFormat: 'NAMED',
                         body: {
-                            text: 'Hi {{first_name}}, here is {{discount}} off to complete your order. The code is valid until {{expiry}}, so use it at checkout soon.',
-                            examples: { first_name: 'Ananya', discount: '₹200', expiry: '30 Oct 2026' },
+                            text: 'Hi {{first_name}}, here is {{discount}} off to complete your order. The code is valid until {{expiry}}, so use it at your saved checkout: {{checkout_url}} Reply if you need help.',
+                            examples: { first_name: 'Ananya', discount: '₹200', expiry: '30 Oct 2026', checkout_url },
                         },
                         footer: 'Tap Stop promotions to opt out',
                         // Quick replies last: Meta wants them grouped.
                         buttons: [
                             { type: 'COPY_CODE', example: 'SAVE200' },
-                            { type: 'URL', text: 'Complete order', url: cart, example: TOKEN_EXAMPLE },
                             STOP_BUTTON,
                         ],
                     },
@@ -536,7 +539,7 @@ export function templatePack(frontendUrl: string): PackSlot[] {
                         'body.discount': '{{cart.discount_text}}',
                         'body.expiry': '{{cart.discount_expiry}}',
                         'coupon.0': '{{cart.discount_code}}',
-                        'button.1': '{{checkout.cart_path}}',
+                        'body.checkout_url': '{{checkout.url}}',
                     },
                 },
             ],

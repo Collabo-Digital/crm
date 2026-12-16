@@ -8,6 +8,7 @@ export interface PosOrderRow {
   store_id: string | null;
   staff_id: string | null;
   financial_status: string;
+  pending_stock?: boolean;
   /**
    * The order's stored rate into the org currency. NULL when it never resolved
    * or targets a currency the org no longer reports in: the bill is then left
@@ -23,6 +24,8 @@ export interface PosOrderRow {
 }
 
 export interface PosPaymentRow {
+  collected?: boolean;
+  fx?: number | null;
   order_id: string;
   method: string;
   amount: number;
@@ -54,9 +57,8 @@ interface Tally {
  * Every figure on the store report except top products, from one row per bill
  * and one row per payment taken on those bills.
  *
- * Payments are counted against the bills in the period, not by the day they
- * were taken, so `paid + balanceDue` reconciles with what the period's bills
- * came to.
+ * Collections use payment time. Outstanding balances use all payments on
+ * the selected bills, including those taken after the selected period.
  */
 export function summarizePosSales(input: {
   orders: PosOrderRow[];
@@ -73,11 +75,18 @@ export function summarizePosSales(input: {
   const byMethod = new Map<string, { amount: number; count: number }>(
     POS_PAYMENT_METHODS.map((m) => [m, { amount: 0, count: 0 }]),
   );
+  let collected = 0, refunded = 0;
   for (const p of input.payments) {
-    const fx = fxByOrder.get(p.order_id);
+    const fx = p.fx ?? fxByOrder.get(p.order_id);
     if (fx === undefined) continue;
     const amount = p.amount * fx;
+    if (p.method === 'REFUND') {
+      refunded += amount;
+      continue;
+    }
     paidByOrder.set(p.order_id, (paidByOrder.get(p.order_id) ?? 0) + amount);
+    if (p.collected === false) continue;
+    collected += amount;
     const method = byMethod.get(p.method)!;
     method.amount += amount;
     method.count += 1;
@@ -105,7 +114,6 @@ export function summarizePosSales(input: {
     totals.discounts += o.discounts * fx;
     totals.tax += o.tax * fx;
     totals.itemsSold += o.items;
-    totals.paid += paid;
 
     // Rounded per bill: a bill paid to the paisa must not leave a
     // floating-point crumb that counts it as part-paid.
@@ -127,6 +135,8 @@ export function summarizePosSales(input: {
   const bySales = (a: Tally, b: Tally) => b.sales - a.sales || b.orders - a.orders;
 
   return {
+    refunds: round2(refunded),
+    netCollections: round2(collected - refunded),
     totals: {
       sales: round2(totals.sales),
       orders: totals.orders,
@@ -134,7 +144,7 @@ export function summarizePosSales(input: {
       discounts: round2(totals.discounts),
       tax: round2(totals.tax),
       itemsSold: totals.itemsSold,
-      paid: round2(totals.paid),
+      paid: round2(collected),
       balanceDue: round2(partPaid.balanceDue),
     },
     byDay: [...byDay.entries()].map(([date, t]) => ({

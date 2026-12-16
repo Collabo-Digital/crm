@@ -57,6 +57,7 @@ export type BillingInterval = "MONTHLY" | "YEARLY";
 
 /** Razorpay subscription lifecycle. Mirrors the Prisma `SubscriptionStatus` enum. */
 export type SubscriptionStatus =
+  | "PENDING"
   | "CREATED"
   | "AUTHENTICATED"
   | "ACTIVE"
@@ -71,13 +72,6 @@ export type SubscriptionStatus =
 /** Response from GET /billing/config — used to initialize Razorpay Checkout.js. */
 export interface BillingConfigResponse {
   razorpayKeyId: string | null;
-}
-
-/** Payload for POST /billing/onboarding-checkout. */
-export interface StartOnboardingCheckoutRequest {
-  billingPlan: BillingPlan;
-  billingInterval: BillingInterval;
-  currency?: BillingCurrency;
 }
 
 /** A price in each currency's main unit (rupees, dollars). */
@@ -98,6 +92,7 @@ export interface PricingPlan {
   price: Money | null;
   highlighted?: boolean;
   selfServe: boolean;
+  messages?: PlanAllowance;
   conversations: PlanAllowance;
   members: PlanAllowance;
   callingMinutes: PlanAllowance;
@@ -107,6 +102,7 @@ export interface PricingPlan {
 
 /** Response from GET /billing/plans. */
 export interface BillingPlansResponse {
+  workspaceCheckout?: "test" | "live" | null;
   plans: PricingPlan[];
   gstPercent: number;
   /** The currencies each self-serve plan can be bought in right now. */
@@ -116,6 +112,7 @@ export interface BillingPlansResponse {
 
 /** What an organization used in a month. */
 export interface BillingUsage {
+  messages?: number;
   conversations: number;
   callingMinutes: number;
   members: number;
@@ -159,6 +156,7 @@ export interface UsageBill {
 
 /** Response from GET /billing/usage (owners and admins). */
 export interface BillingUsageSummary {
+  selfServe?: boolean;
   /** This month, "2026-10" (UTC). */
   period: string;
   usage: BillingUsage;
@@ -171,13 +169,6 @@ export interface BillingUsageSummary {
   /** What this month would add on the plan, in the subscription's currency; null without a usage-priced subscription. */
   estimate: UsageCharges | null;
   bills: UsageBill[];
-}
-
-/** Response from POST /billing/onboarding-checkout. */
-export interface StartOnboardingCheckoutResponse {
-  subscriptionId: string;
-  razorpayKeyId: string;
-  currency: "INR" | "USD";
 }
 
 /** Response from GET /billing/pending-status — polled while waiting for the webhook. */
@@ -456,6 +447,7 @@ export interface UpdateUserRequest {
 
 /** The shape the backend returns for organization CRUD endpoints. */
 export interface OrgResponse {
+  activation?: "setup" | "payment" | "ready";
   id: string;
   name: string;
   slug: string;
@@ -555,6 +547,7 @@ export interface OnboardingBusinessProfile {
 /** GET and PATCH /organizations/:orgId/onboarding. Owner only. */
 export interface OnboardingState {
   status: Organization["onboardingStatus"];
+  requiresPayment?: boolean;
   audience: OnboardingAudience;
   progress: {
     currentStep: OnboardingServerStep;
@@ -2698,6 +2691,9 @@ export interface PosReportParams {
  * not. Money is in `currency`, converted at each bill's stored rate.
  */
 export interface PosReportSummary {
+  pendingStock?: string[];
+  refunds?: number;
+  netCollections?: number;
   period: { from: string; to: string; timezone: string };
   currency: string;
   totals: {
@@ -2708,7 +2704,7 @@ export interface PosReportSummary {
     discounts: number;
     tax: number;
     itemsSold: number;
-    /** Taken against these bills, by any method. */
+    /** Gross collections by payment date, including payments on older bills. */
     paid: number;
     /** Still to collect on part-paid and unpaid bills, round-off included. */
     balanceDue: number;
@@ -5588,11 +5584,12 @@ export interface PosProduct {
   stockAtStore: number | null;
   trackQuantity: boolean;
   allowOversell: boolean;
-  /** Not in the contract yet; the GST estimate uses it when the server sends it. */
+  /** Catalogue GST estimate. The server confirms the final tax at checkout. */
   gstRate?: number | null;
 }
 
 export interface PosSetup {
+  pricesIncludeTax: boolean;
   settings: PosSettings;
   stores: PosStore[];
   warehousingEnabled: boolean;
@@ -5676,6 +5673,7 @@ export type PosSaleLineInput =
   | { custom: { title: string; unitPrice: number; gstRate?: number; hsn?: string }; quantity: number; discount?: PosDiscount };
 
 export interface PosSaleRequest {
+  quoteId?: string;
   /** Same id on a retry, so the server bills once. */
   clientSaleId: string;
   storeId?: string;
@@ -5690,6 +5688,7 @@ export interface PosSaleRequest {
 }
 
 export interface PosSaleResult {
+  stockPending?: boolean;
   orderId: string;
   orderName: string;
   total: number;
@@ -5725,6 +5724,7 @@ export interface PosBillState {
 
 /** GET /pos/receipts/:orderId, and the customer's public bill at GET /public/bills/:token. */
 export interface PosReceipt {
+  pricesIncludeTax?: boolean;
   width: 58 | 80;
   footer: string | null;
   store: {
@@ -5740,7 +5740,7 @@ export interface PosReceipt {
   };
   /** `subtitle` is the composition scheme's Rule 5(1)(f) line, when it applies. */
   document: { title: "TAX INVOICE" | "BILL OF SUPPLY" | "BILL"; subtitle: string | null };
-  order: { id: string; name: string; createdAt: string; staffName: string | null; storeName: string | null };
+  order: { id: string; name: string; closed?: string | null; createdAt: string; staffName: string | null; storeName: string | null };
   invoice: { number: string; date: string; placeOfSupply: string | null; gstType: "INTRA" | "INTER" | null } | null;
   /** `phoneShown` follows the receipt's customer-contact setting: masked, in full, or null. */
   customer: { name: string | null; phone: string | null; gstin: string | null; phoneShown: string | null } | null;

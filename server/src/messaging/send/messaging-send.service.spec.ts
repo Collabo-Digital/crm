@@ -115,6 +115,7 @@ describe('MessagingSendService.send', () => {
     it('keeps no file for a template without a header file, and no order unless given', async () => {
         const { service, prisma } = build();
         prisma.conversation.findFirst.mockResolvedValueOnce({ ...conversation, contact: { ...conversation.contact, optedOutAt: null } });
+        prisma.messageTemplate.findUnique.mockResolvedValueOnce({ category: 'UTILITY' });
         await service.send({ organizationId: 'org1', conversationId: 'c1', origin: 'agent', payload: { type: 'template', name: 'order_update', language: 'en' } });
         const data = prisma.message.create.mock.calls[0][0].data;
         expect(data.media).toBeUndefined();

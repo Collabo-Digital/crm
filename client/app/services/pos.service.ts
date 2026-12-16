@@ -53,8 +53,11 @@ export const posService = {
   customers: (search: string) =>
     apiClient.get<PosCustomer[]>("/pos/customers", { params: { search } }).then((r) => r.data),
 
+  quote: (data: PosSaleRequest) =>
+    apiClient.post<{ payable: number; total: number; tax: number; roundOff: number; quoteId: string; pricesIncludeTax: boolean }>("/pos/quote", data).then((r) => r.data),
   createSale: (data: PosSaleRequest) => apiClient.post<PosSaleResult>("/pos/sales", data).then((r) => r.data),
-  collectPayment: (orderId: string, data: PosPaymentInput & { staffToken?: string }) =>
+  recall: (orderId: string) => apiClient.get<PosSaleResult>("/pos/sales/" + encodeURIComponent(orderId)).then((r) => r.data),
+  collectPayment: (orderId: string, data: PosPaymentInput & { clientPaymentId: string; staffToken?: string }) =>
     apiClient.post<PosSaleResult>(`/pos/sales/${orderId}/payments`, data).then((r) => r.data),
 
   delivery: (orderId: string) => apiClient.get<PosBillState>(`/pos/sales/${orderId}/delivery`).then((r) => r.data),

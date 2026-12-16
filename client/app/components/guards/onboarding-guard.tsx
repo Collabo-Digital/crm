@@ -2,7 +2,7 @@ import { Navigate, useLocation } from "react-router";
 
 import { useOnboardingWizard } from "~/hooks/use-onboarding";
 import { readTokenOrgId } from "~/lib/jwt";
-import { onboardingStepFromPath } from "~/lib/onboarding-steps";
+import { signOut } from "~/lib/sign-out";
 import { getLandingPath } from "~/lib/sections";
 import { useAuthStore } from "~/stores/auth.store";
 
@@ -16,7 +16,7 @@ const BEFORE_WORKSPACE = new Set(["onboarding", "welcome", "organization"]);
  * Protects /onboarding/* routes.
  *
  * - Not authenticated → /auth/login
- * - /onboarding/choose-plan → the wizard (the plan step is switched off)
+ * - /onboarding/choose-plan → the wizard (checkout is now on the review step)
  * - No workspace yet → only the entry point, Welcome and Organization open;
  *   any later step goes back to the entry point
  * - Has a workspace → the wizard is its owner's, while it is still in setup:
@@ -44,9 +44,17 @@ export function OnboardingGuard({ children }: { children: React.ReactNode }) {
     return BEFORE_WORKSPACE.has(page) ? <>{children}</> : <Navigate to={RESUME} replace />;
   }
 
-  if (!orgId || readTokenOrgId(accessToken) !== orgId || isError) {
+  if (!orgId || readTokenOrgId(accessToken) !== orgId) {
     return <Navigate to={getLandingPath()} replace />;
   }
+
+  if (isError) return (
+    <div role="alert" className="mx-auto max-w-md space-y-5 p-8">
+      <p>We couldn't load your saved setup.</p>
+      <button className="underline" onClick={() => window.location.reload()}>Retry</button>
+      <button className="ml-5 underline" onClick={() => void signOut()}>Sign out</button>
+    </div>
+  );
 
   if (isLoading || !onboarding) {
     // Welcome and Organization stay mounted: saving Organization is what
@@ -67,9 +75,13 @@ export function OnboardingGuard({ children }: { children: React.ReactNode }) {
     return <Navigate to={getLandingPath()} replace />;
   }
 
-  // A step this workspace doesn't have: the channel and team steps of a "Just me" workspace.
-  if (onboardingStepFromPath(pathname) && stepIndex === -1) {
-    return <Navigate to={RESUME} replace />;
+  if (onboarding.status === "IN_PROGRESS") {
+    if (page !== "onboarding" && stepIndex === -1) return <Navigate to={RESUME} replace />;
+    const saved = onboarding.progress.completedSteps;
+    if ((page === "review" || page === "business") && !saved.includes("organization"))
+      return <Navigate to="/onboarding/organization" replace />;
+    if (page === "review" && !saved.includes("business"))
+      return <Navigate to="/onboarding/business" replace />;
   }
 
   return <>{children}</>;

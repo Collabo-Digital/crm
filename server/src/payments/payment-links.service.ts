@@ -70,6 +70,7 @@ const draftPaymentMethod = (method: string | null): 'UPI' | 'CARD' | 'OTHER' => 
 export class PaymentLinksService implements OnModuleInit, OnApplicationShutdown {
     private readonly logger = new Logger(PaymentLinksService.name);
     private readonly running = new Set<Promise<void>>();
+    private readonly appliedListeners: Array<(link: PaymentLink) => Promise<void>> = [];
     private readonly closeListeners: Array<(keep: LinkTarget, reason: CloseReason) => Promise<void>> = [];
 
     constructor(
@@ -81,6 +82,11 @@ export class PaymentLinksService implements OnModuleInit, OnApplicationShutdown 
         private readonly store: StoreActionsService,
         private readonly events: CommerceEventsService,
     ) { }
+
+    /** Notify only after the payment was applied to an eligible order. */
+    onApplied(listener: (link: PaymentLink) => Promise<void>): void {
+        this.appliedListeners.push(listener);
+    }
 
     onModuleInit() {
         this.events.onOrder(async (orderId, kinds) => {
@@ -460,7 +466,8 @@ export class PaymentLinksService implements OnModuleInit, OnApplicationShutdown 
             const via = `Paid online with ${link.provider === PaymentProvider.WHATSAPP_PAY ? 'WhatsApp Pay' : 'a Razorpay payment link'}${link.paymentId ? ` (${link.paymentId})` : ''}`;
             if (link.orderId) {
                 const order = await this.prisma.order.findUnique({ where: { id: link.orderId }, select: { financialStatus: true } });
-                if (order && order.financialStatus !== OrderFinancialStatus.PAID) await this.orders.markPaid(link.orderId, link.organizationId, actor, via);
+                if (!order) throw new Error('Paid order no longer exists. Review this payment.');
+                if (order.financialStatus !== OrderFinancialStatus.PAID) await this.orders.markPaid(link.orderId, link.organizationId, actor, via);
                 if (link.tagOnPaid) await this.store.tagOrder(link.organizationId, link.orderId, link.tagOnPaid, actor);
             } else if (link.draftOrderId) {
                 const done = await this.drafts.complete(link.draftOrderId, link.organizationId, actor, {
@@ -473,6 +480,18 @@ export class PaymentLinksService implements OnModuleInit, OnApplicationShutdown 
         } catch (err) {
             problems.push(err instanceof Error ? err.message : String(err));
         }
+        if (link.provider === PaymentProvider.WHATSAPP_PAY && !problems.length) {
+            const applied = orderId && await this.prisma.order.findUnique({
+                where: { id: orderId, organizationId: link.organizationId }, select: { cancelledAt: true, financialStatus: true },
+            });
+            if (!applied || applied.cancelledAt || applied.financialStatus !== OrderFinancialStatus.PAID) {
+                problems.push('Payment captured but no active paid order was confirmed. Review before fulfilling.');
+            } else {
+                // If interrupted, the existing unfinished-payment sweep retries.
+                // The notification uses the payment link's stable idempotency key.
+                for (const listener of this.appliedListeners) await listener({ ...link, orderId });
+            }
+        }
         if (problems.length) this.logger.warn(`Payment link ${link.id} paid, follow-up failed: ${problems.join('; ')}`);
         await this.closeOthers(link, 'paid').catch((err) => this.logger.warn(`Other payment links for ${link.id} not closed: ${err instanceof Error ? err.message : err}`));
         await this.prisma.paymentLink.update({
@@ -483,6 +502,7 @@ export class PaymentLinksService implements OnModuleInit, OnApplicationShutdown 
                 ...(orderId && orderId !== link.orderId ? { orderId } : {}),
             },
         });
+        if (problems.length && link.provider === PaymentProvider.WHATSAPP_PAY) return;
         await this.events.paymentReceived({
             organizationId: link.organizationId,
             linkId: link.id,

@@ -145,7 +145,7 @@ describe('the start-up backfill', () => {
         expect(sql).toMatch(/p."id" IS NULL OR p."organization_id" <> c."organization_id" OR \(c."status" = 'CONNECTED' AND p."version" < \?\)/);
         // Accounts on an older pack (version 1, before the till's bill carried its PDF) are ensured again.
         expect(call[1]).toBe(TEMPLATE_PACK_VERSION);
-        expect(TEMPLATE_PACK_VERSION).toBe(2);
+        expect(TEMPLATE_PACK_VERSION).toBe(3);
     });
 
     it('leaves an account whose ensure is queued or running alone, so several servers starting queue it once', async () => {

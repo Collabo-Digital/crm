@@ -52,6 +52,7 @@ enum SubscriptionStatus {
   CANCELLED
   COMPLETED
   EXPIRED
+  PENDING // An attempted renewal has not settled
 }
 
 enum OnboardingStatus {
@@ -312,6 +313,7 @@ model ImpersonationLog {
 }
 
 model Organization {
+  subscriptionRequest    SubscriptionRequest?
   id                     String              @id @default(cuid())
   name                   String // "Acme Store" or "John's Workspace"
   slug                   String              @unique // URL-safe: "acme-store"
@@ -327,6 +329,8 @@ model Organization {
   externalSubscriptionId String?             @unique @map("external_subscription_id")
   billingProvider        BillingProvider?    @map("billing_provider")
   subscriptionStatus     SubscriptionStatus? @map("subscription_status")
+  subscriptionPaidAt     DateTime?           @map("subscription_paid_at")
+  subscriptionCheckAt    DateTime?           @map("subscription_check_at")
   currentPeriodEnd       DateTime?           @map("current_period_end")
   /// INR or USD: the currency of the Razorpay plan the subscription is on.
   billingCurrency        String?             @map("billing_currency")
@@ -422,6 +426,7 @@ model Organization {
   orderPayments          OrderPayment[]
   posActivities          PosActivity[]
 
+  @@index([subscriptionCheckAt])
   @@map("organizations")
 }
 
@@ -1027,6 +1032,7 @@ model Order {
   dispatchWarehouseId String?                @map("dispatch_warehouse_id")
   /// Billed at Collabo's point of sale. Kept through a Shopify push and
   /// rebadge, unlike the channel, so store reports can always find it.
+  posClientSaleId     String?                @map("pos_client_sale_id")
   posSale             Boolean                @default(false) @map("pos_sale")
   /// The store employee who billed it, when the till was unlocked with a PIN.
   posStaffId          String?                @map("pos_staff_id")
@@ -1106,6 +1112,7 @@ model Order {
   // Finding orders that still need an FX rate, and grouping totals per currency.
   @@index([organizationId, currency])
   @@index([organizationId, fulfillmentStatus])
+  @@unique([organizationId, posClientSaleId])
   @@index([organizationId, posSale, createdAt])
   @@map("orders")
 }
@@ -4165,6 +4172,7 @@ model OrderPayment {
   orderId        String           @map("order_id")
   method         PosPaymentMethod
   amount         Decimal          @db.Decimal(12, 2)
+  clientPaymentId String?         @map("client_payment_id")
   /// Cash handed over when more than the amount; the change is the difference.
   tendered       Decimal?         @db.Decimal(12, 2)
   /// UPI transaction id, or the card machine's approval code or last four digits.
@@ -4180,6 +4188,7 @@ model OrderPayment {
 
   @@index([orderId])
   @@index([organizationId, createdAt])
+  @@unique([orderId, clientPaymentId])
   @@map("order_payments")
 }
 
@@ -4205,4 +4214,86 @@ model PosActivity {
 
   @@index([organizationId, createdAt])
   @@map("pos_activities")
+}
+
+/// Owner-initiated requests only. Changing a request can never activate a plan.
+model SubscriptionRequest {
+  id             String   @id @default(cuid())
+  organizationId String   @unique @map("organization_id")
+  requestedBy    String   @map("requested_by")
+  plan           BillingPlan
+  status         String   @default("NEW")
+  revision       Int      @default(1)
+  handledBy      String?  @map("handled_by")
+  requestedAt    DateTime @default(now()) @map("requested_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([status, requestedAt])
+  @@map("subscription_requests")
+}
+
+/// One row per Razorpay subscription, including replaced subscriptions.
+/// Retain the original workspace reference for refunds even after closure.
+model BillingContract {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  mode           String
+  plan           BillingPlan
+  planId         String   @map("plan_id")
+  status         SubscriptionStatus
+  paidCycles     Int      @default(0) @map("paid_cycles")
+  nextCharge     DateTime? @map("next_charge")
+  syncAt         DateTime? @default(now()) @map("sync_at")
+  syncedAt       DateTime? @map("synced_at")
+  failures       Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  payments       SubscriptionPayment[]
+
+  @@index([organizationId, createdAt])
+  @@index([mode, syncAt])
+  @@map("billing_contracts")
+}
+
+/// Amounts are paise. An invoice and a payment can each be counted only once.
+model SubscriptionPayment {
+  id             String   @id
+  invoiceId      String   @unique @map("invoice_id")
+  contractId     String   @map("contract_id")
+  amount         Int
+  refunded       Int      @default(0)
+  paidAt         DateTime @map("paid_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  contract       BillingContract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+
+  @@index([contractId, paidAt])
+  @@index([paidAt])
+  @@map("subscription_payments")
+}
+
+// Internal Razorpay test harness. No organization, entitlements or revenue relations.
+model RazorpaySandboxConfig {
+  id           String   @id
+  sealed       String
+  configuredBy String   @map("configured_by")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("razorpay_sandbox_config")
+}
+
+model RazorpaySandboxRun {
+  id          String    @id
+  operatorId  String    @map("operator_id")
+  plan        BillingPlan
+  planId      String    @map("plan_id")
+  status      String
+  paid        Boolean   @default(false)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  nextCheck   DateTime? @map("next_check")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([operatorId, createdAt])
+  @@index([nextCheck])
+  @@map("razorpay_sandbox_runs")
 }

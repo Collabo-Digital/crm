@@ -65,6 +65,7 @@ export function SaleComplete({
             <div className="rounded-2xl bg-muted px-6 py-4 text-center">
               <p className="text-label text-muted-foreground">{due ? "Balance due" : "Paid"}</p>
               <p className="font-heading text-[44px] leading-tight font-semibold tabular-nums">{inr(due ? result.balanceDue : result.paid)}</p>
+              {result.stockPending && <p className="text-caption">Shopify stock update pending</p>}
               {due && <p className="text-caption text-muted-foreground">{inr(result.paid)} paid of {inr(result.payable)}</p>}
             </div>
           )}

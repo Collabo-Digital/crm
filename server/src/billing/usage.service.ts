@@ -18,7 +18,7 @@ export class UsageService {
      */
     async usage(organizationId: string, period: string): Promise<Usage> {
         const { start, end } = periodRange(period);
-        const [month, calls, members, instagramAccounts] = await Promise.all([
+        const [month, calls, members, instagramAccounts, messages] = await Promise.all([
             this.prisma.usageMonth.findUnique({ where: { organizationId_period: { organizationId, period } }, select: { conversations: true } }),
             this.prisma.whatsAppCall.findMany({
                 where: { organizationId, endedAt: { gte: start, lt: end }, durationSeconds: { gt: 0 } },
@@ -28,8 +28,15 @@ export class UsageService {
             this.prisma.channel.count({
                 where: { organizationId, platform: ChannelPlatform.INSTAGRAM, ownerUserId: null, isEnabled: true, status: { not: ChannelStatus.DISCONNECTED } },
             }),
+            this.prisma.message.count({
+                where: {
+                    organizationId, platform: 'WHATSAPP', direction: 'OUTBOUND', imported: false,
+                    sentAt: { gte: start, lt: end }, status: { in: ['SENT', 'DELIVERED', 'READ', 'PLAYED'] },
+                },
+            }),
         ]);
         return {
+            messages,
             conversations: month?.conversations ?? 0,
             callingMinutes: calls.reduce((sum, c) => sum + Math.ceil(c.durationSeconds! / 60), 0),
             members,
@@ -44,6 +51,9 @@ export class UsageService {
             select: {
                 billingPlan: true,
                 billingCurrency: true,
+                billingProvider: true,
+                subscriptionCheckAt: true,
+                subscriptionPaidAt: true,
                 externalSubscriptionId: true,
                 subscriptionStatus: true,
                 currentPeriodEnd: true,
@@ -62,6 +72,9 @@ export class UsageService {
         return {
             period,
             usage,
+            selfServe: org.billingPlan !== BillingPlan.ADVANCE && org.billingProvider !== 'MANUAL' && currency === 'INR'
+                && ((!org.externalSubscriptionId && !org.subscriptionStatus) || !!org.subscriptionCheckAt
+                    || !!org.subscriptionStatus && ['CANCELLED', 'EXPIRED', 'COMPLETED'].includes(org.subscriptionStatus)),
             subscription: subscribed
                 ? {
                     plan: org.billingPlan,
@@ -72,7 +85,8 @@ export class UsageService {
                 : null,
             // What this month would add on the current plan. None without a
             // subscription, nor on Enterprise, which is billed by contract.
-            estimate: subscribed && org.billingPlan !== BillingPlan.ADVANCE
+            estimate: subscribed && org.subscriptionStatus === 'ACTIVE' && org.billingPlan !== BillingPlan.ADVANCE
+                && (!org.subscriptionCheckAt || (org.subscriptionPaidAt && org.subscriptionPaidAt <= periodRange(period).start))
                 ? usageCharges(pricingPlan(org.billingPlan), currency, usage)
                 : null,
             bills,
