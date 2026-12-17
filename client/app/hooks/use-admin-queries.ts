@@ -63,7 +63,7 @@ export function useStopImpersonating() {
             else if (data.organizations[0]) setCurrentOrg(data.organizations[0].id);
             setImpersonation(null);
             toast.success("Switched back to your account.");
-            window.location.href = "/admin/users";
+            window.location.href = "/dashboard";
         },
         onError: (error) =>
             handleMutationError(error, "Failed to switch back. Try logging out and back in."),

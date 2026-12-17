@@ -123,14 +123,8 @@ export class AuthService {
     }
     const user = await this.userService.verifyEmail(userId, code);
 
-    // Pull a typed row so the super-admin flag has the right type without any casts.
-    const fullUser = await this.prisma.user.findUniqueOrThrow({
-      where: { id: user.id },
-      select: { id: true, email: true, isSuperAdmin: true },
-    });
-    await this.syncSuperAdminFlag(fullUser);
-    const isSuperAdmin = fullUser.isSuperAdmin;
-
+    // Merchant login never grants staff access, including for former admins.
+    const isSuperAdmin = false;
     const userWithMemberships = await this.userService.findByIdWithMemberships(user.id);
     const membership = userWithMemberships?.memberships[0];
 
@@ -241,9 +235,6 @@ export class AuthService {
     // Reset rate limit on successful login
     await this.redis.resetLoginAttempts(dto.email, clientIp);
 
-    // Sync the Collabo-team super-admin flag against the env allowlist before issuing a token.
-    await this.syncSuperAdminFlag(user);
-
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
     const membership = user.memberships[0];
@@ -252,7 +243,7 @@ export class AuthService {
       email: user.email,
       orgId: membership?.organizationId,
       role: membership?.role,
-      isSuperAdmin: user.isSuperAdmin,
+      isSuperAdmin: false,
     };
 
     const tokens = await this.generateTokenPair(payload);
@@ -260,7 +251,7 @@ export class AuthService {
     // Cache session in Redis
     await this.redis.setSession(
       user.id,
-      buildSessionPayload(user, membership, user.memberships, { isSuperAdmin: user.isSuperAdmin }),
+      buildSessionPayload(user, membership, user.memberships, { isSuperAdmin: false }),
       revision,
     );
 
@@ -274,7 +265,7 @@ export class AuthService {
         avatarUrl: user.avatarUrl,
         emailVerified: user.emailVerified,
         twoFactorEnabled: user.twoFactorEnabled,
-        isSuperAdmin: user.isSuperAdmin,
+        isSuperAdmin: false,
       },
       organizations: user.memberships.map((m) => ({
         id: m.organization.id,
@@ -323,7 +314,7 @@ export class AuthService {
       orgId: membership.organizationId,
       role: membership.role,
       // Switching workspace while impersonating stays an impersonation.
-      isSuperAdmin: impersonatedBy ? false : user.isSuperAdmin,
+      isSuperAdmin: false,
       ...(impersonatedBy ? { impersonatedBy, impersonatorSid: impersonation?.impersonatorSid } : {}),
     };
 
@@ -333,7 +324,7 @@ export class AuthService {
     await this.redis.setSession(
       userId,
       buildSessionPayload(user, membership, user.memberships, {
-        isSuperAdmin: impersonatedBy ? false : user.isSuperAdmin,
+        isSuperAdmin: false,
         impersonatedBy,
       }),
       revision,
@@ -766,10 +757,6 @@ export class AuthService {
       if (tokenData.sid) await this.redis.deleteAuthSession(tokenData.sid, user.id);
       throw new UnauthorizedException('You no longer have access to this workspace');
     }
-    // Re-check the allowlist on every refresh, not only at login — otherwise
-    // someone removed from it stayed super admin for as long as they refreshed.
-    await this.syncSuperAdminFlag(user);
-
     // An impersonation session stays one across refreshes — and only while the
     // admin who started it is still a super admin and the session they started
     // it from is still live (so logging that admin out everywhere ends it).
@@ -785,8 +772,8 @@ export class AuthService {
         .catch((err) => this.logger.error('Failed to close impersonation log', err));
       throw new UnauthorizedException('Impersonation session has ended');
     }
-    // The impersonated user's own flag never applies to a support session.
-    const isSuperAdmin = impersonatedBy ? false : user.isSuperAdmin;
+    // The staff console uses its own identity and session store.
+    const isSuperAdmin = false;
 
     // The same auth session continues across rotations — but only while it is
     // still live. A refresh that raced a logout/revoke-all read its token
@@ -855,10 +842,8 @@ export class AuthService {
   // ─── SUPER ADMIN + IMPERSONATION ───
 
   /**
-   * Compare the user's email against the SUPER_ADMIN_EMAILS env allowlist and
-   * flip `User.isSuperAdmin` if they disagree. Called on login/verifyEmail so
-   * adding/removing someone from the allowlist just requires them to log in
-   * again (or be force-logged-out) for the flag to sync.
+   * For legacy support exit checks only, compare the email against SUPER_ADMIN_EMAILS and
+   * flip `User.isSuperAdmin` if they disagree. No new merchant login uses this flag.
    *
    * Mutates the passed-in object so callers can use the refreshed value without
    * a reload.
@@ -1033,14 +1018,14 @@ export class AuthService {
       email: superAdmin.email,
       orgId: membership?.organizationId,
       role: membership?.role,
-      isSuperAdmin: true,
+      isSuperAdmin: false,
     };
 
     const tokens = await this.generateTokenPair(payload);
 
     await this.redis.setSession(
       superAdmin.id,
-      buildSessionPayload(superAdmin, membership, superAdmin.memberships, { isSuperAdmin: true }),
+      buildSessionPayload(superAdmin, membership, superAdmin.memberships, { isSuperAdmin: false }),
       revision,
     );
 
@@ -1054,7 +1039,7 @@ export class AuthService {
         avatarUrl: superAdmin.avatarUrl,
         emailVerified: superAdmin.emailVerified,
         twoFactorEnabled: superAdmin.twoFactorEnabled,
-        isSuperAdmin: true,
+        isSuperAdmin: false,
       },
       organizations: superAdmin.memberships.map((m) => ({
         id: m.organization.id,
