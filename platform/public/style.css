@@ -1,0 +1,21 @@
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#19251e;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;margin:auto;padding:0 4%}button,input,select{font:inherit;border-radius:9px;min-height:42px;padding:8px 14px;border:1px solid #cbd6ce;background:white;color:#15271e;max-width:100%}
+button,summary{cursor:pointer;font-weight:600}button:hover{background:#edf6e4}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #62894b;outline-offset:2px}
+button:disabled{opacity:.6;cursor:wait}button[aria-current],#enter{background:#16392c;color:#d1fb85;border-color:#16392c}
+h1,h2,p{margin:0}h1{letter-spacing:-.04em;font-size:clamp(26px,4vw,37px);line-height:1.25}h2{font-size:19px}
+p,footer{color:#52635b;margin:8px 0 24px;max-width:80ch}small{font-size:11px;font-weight:650;letter-spacing:.1em}
+.brand{font-size:30px;letter-spacing:-.07em;font-weight:800}
+#login{max-width:450px;margin:12vh auto;padding:clamp(22px,5vw,40px);background:white;border-radius:18px;border:1px solid #dde4dc;box-shadow:0 12px 35px #233d2810}
+#login .brand{margin-bottom:29px}#login h1{margin:5px 0 10px;font-size:30px}
+#login button,#login input{display:block;width:100%;margin:10px 0}summary{padding:18px 0;color:#37604d;font-size:14px}
+output{display:block;overflow-wrap:anywhere;color:#5a462e}
+header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header{padding:20px 0;border-bottom:1px solid #d1ddd4}header span{margin-left:auto;font-size:13px;color:#4f5b55}
+nav{margin:22px 0 32px;gap:7px}nav button{font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:14px;margin:18px 0}
+article,.table{min-width:0;background:white;border-radius:13px;border:1px solid #dde5dd;padding:19px}
+article strong{font-size:30px;letter-spacing:-.04em;display:block}article:first-child{background:#16392c;color:#d1fb85}
+.table{overflow:auto;margin:18px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}
+td,th{padding:12px 10px;text-align:left;border-bottom:1px solid #e4ece4}th{color:#4b5b52;font-size:12px}
+td:first-child{font-weight:600;max-width:260px;white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+tr:last-child td{border:0}footer{font-size:12px;margin:34px 0}.row input{min-width:0}
+@media(max-width:550px){.cards{grid-template-columns:1fr 1fr;gap:7px}article{padding:13px;font-size:13px}article strong{font-size:23px}header small{display:none}header span{max-width:40%;overflow-wrap:anywhere}nav button{font-size:13px;padding:9px}#login{margin:7vh auto}}

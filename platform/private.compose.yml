@@ -1,0 +1,24 @@
+# A private reverse proxy on the host must be the only ingress.
+services:
+  console:
+    build: .
+    ports: ["127.0.0.1:5055:5055"]
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 80
+    mem_limit: 256m
+    restart: unless-stopped
+    environment:
+      PLATFORM_CONTAINER: 'yes'
+      PLATFORM_STATE: /state/staff.sqlite
+      PLATFORM_ORIGIN: https://admin.collabo.store
+      REPORT_HOST: ${REPORT_HOST:?dedicated report host required}
+      REPORT_DB: ${REPORT_DB:?database name required}
+      REPORT_PORT: ${REPORT_PORT:-5432}
+      REPORT_PASSWORD_FILE: /run/private/report-password
+      REPORT_CA_FILE: /run/private/ca.crt
+    volumes:
+      - /var/lib/collabo-platform:/state
+      - /etc/collabo-platform:/run/private:ro
